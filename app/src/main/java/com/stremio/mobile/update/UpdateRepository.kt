@@ -102,11 +102,10 @@ class UpdateRepository(private val context: Context) {
         onProgress: (bytesRead: Long, totalBytes: Long?) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val updatesDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "updates").apply { mkdirs() }
+        // The APKs of earlier updates would stay on the device for good.
+        updatesDir.listFiles()?.forEach { it.delete() }
         val destination = File(updatesDir, info.apkName)
         val partial = File(updatesDir, "${info.apkName}.part")
-        if (partial.exists()) {
-            partial.delete()
-        }
 
         val connection = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -147,9 +146,6 @@ class UpdateRepository(private val context: Context) {
             }
         }
 
-        if (destination.exists()) {
-            destination.delete()
-        }
         if (!partial.renameTo(destination)) {
             partial.copyTo(destination, overwrite = true)
             partial.delete()
