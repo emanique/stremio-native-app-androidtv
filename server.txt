@@ -1,7 +1,7 @@
 # The streaming server inside the app: the release it comes from and the SHA-256 of each file.
 # get-server.sh downloads and checks it.
-release https://github.com/emanique/stremio-native-local-server/releases/download/v1.0.2
-0ade2cdc5d2dc0d627e31521275fb107336f7373f174ba40f89280468d05c990 libstream_server-arm64-v8a.so
-5e5819f76c0626d3126fc7b2e7cf199ce8bb0cd6893ee7befe4a2449a7730598 libstream_server-armeabi-v7a.so
-ea3e975c19fe3b83120dd010138317f02b82a51b7f98919d384fcf74a85e340f libstream_server-x86.so
-52a785a41791cf70a2deb212c56792a6f7673a7ae7ca88212cc3f2e8a8f50e32 libstream_server-x86_64.so
+release https://github.com/emanique/stremio-native-local-server/releases/download/v1.0.3
+ba898e3ea166902541880ef22921dcbf2125c2ef4d1d552534c45a979d71614e libstream_server-arm64-v8a.so
+f8c4c8bf724b48276657f5337b9378a91ba45d39d990124f51dc00e9da17fafa libstream_server-armeabi-v7a.so
+31d65c8494d25868ed8bcdcee0504f126623b57adcd05a08283257900a5083d5 libstream_server-x86.so
+c1613687184b68dbf2fe0466a3a3d475bc59f02c5b680f56f94f8050eb8832ea libstream_server-x86_64.so
