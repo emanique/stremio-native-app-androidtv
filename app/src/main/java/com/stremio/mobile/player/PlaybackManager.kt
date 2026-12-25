@@ -27,18 +27,19 @@ class PlaybackManager(
         preferredSubtitleLang: String? = null,
         engine: PlayerEngine = PlayerEngine.EXO,
         settings: com.stremio.core.types.profile.Profile.Settings? = null,
+        convertedUri: Uri? = null,
     ) {
         player?.release()
         val fallbackMessage = if (engine == PlayerEngine.MPV) "MPV unavailable; using ExoPlayer." else null
         player = runCatching {
             PlayerFactory.create(context, engine, settings).also {
-                it.load(uri, startPositionMs, subtitles, preferredSubtitleLang, settings)
+                it.load(uri, startPositionMs, subtitles, preferredSubtitleLang, settings, convertedUri)
                 it.play()
             }
         }.getOrElse { failure ->
             if (engine != PlayerEngine.MPV) throw failure
             ExoStreamPlayer(context, settings).also {
-                it.load(uri, startPositionMs, subtitles, preferredSubtitleLang, settings)
+                it.load(uri, startPositionMs, subtitles, preferredSubtitleLang, settings, convertedUri)
                 it.play()
                 it.reportNonFatalError(fallbackMessage)
             }

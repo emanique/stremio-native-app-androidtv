@@ -1,0 +1,19 @@
+--- a/src/part_file.cpp	2026-12-23 14:19:30.875584934 +0000
++++ b/src/part_file.cpp	2026-12-23 14:19:30.942914357 +0000
+@@ -362,9 +362,15 @@
+ 				l.unlock();
+ 
+ 				span<char> v = {buf.get(), block_to_copy};
++				std::fill(v.begin(), v.end(), char(0));
+ 				int const bytes_read =
+ 					aux::pread_all(file.fd(), v, slot_offset(slot) + piece_offset, ec);
+-				if (bytes_read < 0) return;
++				// the last slot of the part file may hold a piece that is not
++				// complete yet, and end before the piece does. That is not an
++				// error: the blocks that are there have been read.
++				if (ec == error_code(errors::file_too_short, libtorrent_category()))
++					ec.clear();
++				else if (bytes_read < 0) return;
+ 
+ 				f(file_offset, {buf.get(), block_to_copy});
+ 

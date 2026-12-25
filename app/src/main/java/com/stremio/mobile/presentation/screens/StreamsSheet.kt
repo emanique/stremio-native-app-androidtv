@@ -1,5 +1,10 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.presentation.components.tvFocusMemory
+import com.stremio.mobile.presentation.components.tvSkipFocus
+import com.stremio.mobile.core.theme.CardFallback
+import com.stremio.mobile.core.theme.SearchBackground
+import com.stremio.mobile.core.theme.TextPrimary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,13 +96,14 @@ fun StreamsSheet(
                 contentDescription = "Back",
                 onClick = onBack,
                 modifier = Modifier
+                    .tvSkipFocus()
                     .size(40.dp),
                 containerColor = GlassSurface,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (state.showingEpisodes) "Episodes" else "Streams",
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -181,7 +187,7 @@ fun StreamsSheet(
                             ) {
                                 Text(
                                     text = "Season $season",
-                                    color = if (selected) Color.White else MutedText,
+                                    color = if (selected) TextPrimary else MutedText,
                                     fontSize = 13.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                 )
@@ -317,6 +323,7 @@ private fun EpisodeRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(if (episode.isCurrent) Color(0x332A2042) else Color.Transparent)
+                .tvFocusMemory()
                 .clickable(onClick = onClick)
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -326,7 +333,7 @@ private fun EpisodeRow(
                 .width(86.dp)
                 .height(48.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF202033)),
+                .background(CardFallback),
         ) {
             if (!episode.thumbnail.isNullOrBlank()) {
                 AsyncImage(
@@ -342,7 +349,7 @@ private fun EpisodeRow(
                 ) {
                     Text(
                         text = "E${episode.episode}",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -358,7 +365,7 @@ private fun EpisodeRow(
             ) {
                 Text(
                     text = "E${episode.episode}",
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -368,7 +375,7 @@ private fun EpisodeRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "E${episode.episode}. ${episode.title}",
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -409,6 +416,7 @@ private fun StreamRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .tvFocusMemory()
                 .clickable(enabled = enabled, onClick = onSelect)
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -423,7 +431,7 @@ private fun StreamRow(
             Icon(
                 imageVector = Icons.Outlined.PlayArrow,
                 contentDescription = null,
-                tint = Color.White,
+                tint = TextPrimary,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -438,12 +446,12 @@ private fun StreamRow(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFF3B3B4F))
+                            .background(SearchBackground)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = qual.uppercase(),
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -472,7 +480,7 @@ private fun StreamRow(
                 
                 Text(
                     text = option.name,
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -577,7 +585,7 @@ private fun FilterChip(
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else MutedText,
+            color = if (selected) TextPrimary else MutedText,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )

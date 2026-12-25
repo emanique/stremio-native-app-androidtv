@@ -1,5 +1,6 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.core.theme.TextPrimary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,7 +87,7 @@ fun InfoSettingsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                ServerDetailRow(label = "Stremio Mobile Client", value = BuildConfig.VERSION_NAME)
+                ServerDetailRow(label = "Stremio Native by KriKas", value = BuildConfig.VERSION_NAME)
                 ServerDetailRow(label = "Streaming Server Version", value = serverVersion)
                 ServerDetailRow(label = "Database Config Path", value = serverConfigPath)
                 ServerDetailRow(label = "Server Cache Directory", value = serverCachePath)
@@ -113,7 +114,7 @@ fun InfoSettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Automatic update checks",
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -243,7 +244,7 @@ private fun UpdateAvailableDialog(
         title = {
             Text(
                 text = "Update ${info.versionName} available",
-                color = Color.White,
+                color = TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
             )
@@ -259,7 +260,7 @@ private fun UpdateAvailableDialog(
                 )
                 Text(
                     text = info.releaseNotes.ifBlank { "A new APK release is ready to install." },
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                     maxLines = 8,
@@ -308,7 +309,7 @@ private fun ServerDetailRow(label: String, value: String) {
         )
         Text(
             text = value,
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 13.sp,
             lineHeight = 16.sp,
         )

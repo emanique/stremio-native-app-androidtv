@@ -1,5 +1,6 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.presentation.components.LocalIsTv
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -88,13 +89,15 @@ fun PlayerSettingsScreen(
                 description = "Applies to the next stream."
             )
 
-            SettingsDropdownRow(
-                title = "Player UI Style",
-                selectedValue = playerUiStyle,
-                options = playerUiStyles,
-                onSelect = onSetPlayerUiStyle,
-                description = "Choose the theme style specifically for the video player"
-            )
+            if (!LocalIsTv.current) {
+                SettingsDropdownRow(
+                    title = "Player UI Style",
+                    selectedValue = playerUiStyle,
+                    options = playerUiStyles,
+                    onSelect = onSetPlayerUiStyle,
+                    description = "Choose the theme style specifically for the video player"
+                )
+            }
 
             Text(
                 text = "SUBTITLES",

@@ -1,5 +1,8 @@
 package com.stremio.mobile.presentation.components
 
+import com.stremio.mobile.core.theme.TextPrimary
+import com.stremio.mobile.core.theme.OnAccent
+import com.stremio.mobile.core.theme.SearchBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -73,7 +76,7 @@ fun PosterShelf(
             Text(
                 text = shelf.title,
                 modifier = Modifier.weight(1f),
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = 18.sp,
                 lineHeight = 22.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -146,10 +149,12 @@ fun PosterTile(
 ) {
     Box(
         modifier = Modifier
+            .tvFocusScale()
             .width(112.dp)
             .aspectRatio(0.66f)
             .clip(RoundedCornerShape(18.dp))
             .background(CardFallback)
+            .tvFocusMemory()
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
@@ -232,7 +237,7 @@ private fun PosterSkeleton() {
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF222231), Color(0xFF11111C)),
+                    colors = listOf(SearchBackground, CardFallback),
                 ),
             ),
     )
@@ -253,7 +258,7 @@ private fun CircleBadge(
         Icon(
             imageVector = imageVector,
             contentDescription = null,
-            tint = Color.White,
+            tint = OnAccent,
             modifier = Modifier.size(12.dp),
         )
     }
@@ -273,7 +278,7 @@ private fun TextBadge(
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = OnAccent,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
         )

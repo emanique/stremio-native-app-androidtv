@@ -1,5 +1,7 @@
 package com.stremio.mobile.presentation.components
 
+import com.stremio.mobile.core.theme.overlayTint
+import com.stremio.mobile.core.theme.TextPrimary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +57,7 @@ fun AddonRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 112.dp)
+                .tvInnerButtonKeys()
                 .clickable {
                     triggerHaptic()
                     onClick()
@@ -93,7 +96,7 @@ fun AddonRow(
             ) {
                 Text(
                     text = addon.name,
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 15.sp,
                     lineHeight = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -150,7 +153,7 @@ private fun AddonActionButton(
             text = if (addon.uninstallable) "Uninstall" else "Installed",
             onClick = onUninstall,
             enabled = addon.uninstallable,
-            containerColor = Color(0x26FFFFFF),
+            containerColor = overlayTint(0.15f),
             modifier = Modifier
                 .widthIn(min = 108.dp, max = 132.dp)
                 .height(52.dp),
@@ -173,12 +176,12 @@ private fun AddonBadge(text: String) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0x2EFFFFFF))
+            .background(overlayTint(0.18f))
             .padding(horizontal = 9.dp, vertical = 4.dp),
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 10.sp,
             lineHeight = 12.sp,
             fontWeight = FontWeight.ExtraBold,

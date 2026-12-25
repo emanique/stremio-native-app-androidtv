@@ -1,5 +1,6 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.core.theme.TextPrimary
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -81,7 +82,7 @@ fun GeneralSettingsScreen(
                 ) {
                     Text(
                         text = "Trakt Integration",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -176,7 +177,7 @@ private fun SettingsLinkRow(
         ) {
             Text(
                 text = title,
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -198,7 +199,7 @@ fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
         title = {
             Text(
                 text = "App Privacy Policy",
-                color = Color.White,
+                color = TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp
             )
@@ -213,29 +214,17 @@ fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
                 ) {
                     Text(
                         text = "This open-source Stremio client values your privacy. Please read our practices below:",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
                     
                     PrivacyBulletPoint(
-                        title = "1. Anonymous Analytics & Diagnostics",
-                        description = "We collect anonymous usage telemetry via PostHog and crash reports via Firebase Crashlytics to diagnose errors and optimize app performance."
+                        title = "1. Nothing Is Collected",
+                        description = "This app sends no usage statistics and no crash reports."
                     )
                     PrivacyBulletPoint(
-                        title = "2. Absolute PII Sanitization",
-                        description = "The client runs filters locally on your device to scrub any personally identifiable information (PII) like email addresses, passwords, or authentication tokens from logs and crash details before transmission."
-                    )
-                    PrivacyBulletPoint(
-                        title = "3. Session Recording Masking",
-                        description = "For session replay diagnostics, all typed text input boxes and image files are completely masked and pixelated on-device, ensuring no personal data ever leaves the device."
-                    )
-                    PrivacyBulletPoint(
-                        title = "4. Opt-Out Controls",
-                        description = "You can disable analytics collection at any time in Settings -> Android Settings -> Share Diagnostics & Analytics."
-                    )
-                    PrivacyBulletPoint(
-                        title = "5. Upstream Stremio Telemetry",
+                        title = "2. Upstream Stremio Telemetry",
                         description = "IMPORTANT: The backend Stremio core, default add-ons, and stream providers run independently of this application and may collect separate telemetry according to Stremio's general privacy policy."
                     )
                 }
@@ -258,7 +247,7 @@ private fun PrivacyBulletPoint(title: String, description: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = title,
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold
         )

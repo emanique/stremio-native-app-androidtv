@@ -100,6 +100,8 @@ interface Player {
         subtitles: List<ExternalSubtitle> = emptyList(),
         preferredSubtitleLang: String? = null,
         settings: com.stremio.core.types.profile.Profile.Settings? = null,
+        /** The same film converted by the server, for when this device cannot decode [uri]. */
+        convertedUri: Uri? = null,
     )
     fun retry()
     fun play()

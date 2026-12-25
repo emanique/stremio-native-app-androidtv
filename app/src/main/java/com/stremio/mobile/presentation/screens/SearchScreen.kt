@@ -1,5 +1,8 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.presentation.components.tvTextFieldKeys
+import com.stremio.mobile.presentation.components.LocalIsTv
+import com.stremio.mobile.presentation.components.tvSkipFocus
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -130,6 +133,7 @@ fun SearchResultsScreen(
                 contentDescription = "Back",
                 onClick = onBack,
                 modifier = Modifier
+                    .tvSkipFocus()
                     .size(40.dp),
                 containerColor = GlassSurface,
             )
@@ -139,7 +143,7 @@ fun SearchResultsScreen(
                     localQuery = newValue
                     onQueryChange(newValue.text)
                 },
-                modifier = Modifier
+                modifier = Modifier.tvTextFieldKeys()
                     .weight(1f)
                     .padding(start = 12.dp)
                     .focusRequester(focusRequester),
@@ -167,11 +171,11 @@ fun SearchResultsScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = fieldContainerColor,
                     unfocusedContainerColor = fieldContainerColor,
-                    focusedBorderColor = Color(0x33FFFFFF),
-                    unfocusedBorderColor = Color(0x19FFFFFF),
+                    focusedBorderColor = if (LocalIsTv.current) TextPrimary else overlayTint(0.2f),
+                    unfocusedBorderColor = overlayTint(0.1f),
                     cursorColor = AccentPurple,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
                 ),
             )
         }

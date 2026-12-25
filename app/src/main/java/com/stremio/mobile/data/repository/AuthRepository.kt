@@ -1,5 +1,7 @@
 package com.stremio.mobile.data.repository
 
+import com.stremio.mobile.core.isTelevision
+import com.stremio.mobile.data.model.GlobalUiStyle
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -128,13 +130,14 @@ class AuthRepository(
         preferences.edit().putString("preferred_quality", value).apply()
     }
 
-    fun rememberLocalStreamSelection(itemType: String, itemId: String, videoId: String?, option: StreamOption) {
+    fun rememberLocalStreamSelection(itemType: String, itemId: String, videoId: String?, option: StreamOption, sourceId: String?) {
         val payload = JSONObject()
             .put("key", option.key)
             .put("addonTitle", option.addonTitle)
             .put("name", option.name)
             .put("description", option.description)
             .put("quality", option.quality)
+            .put("sourceId", sourceId)
 
         preferences.edit()
             .putString(localStreamSelectionKey(itemType, itemId, videoId), payload.toString())
@@ -151,6 +154,7 @@ class AuthRepository(
                 name = payload.optString("name"),
                 description = payload.optNullableString("description"),
                 quality = payload.optNullableString("quality"),
+                sourceId = payload.optNullableString("sourceId"),
             )
         }.getOrNull()
     }
@@ -168,16 +172,14 @@ class AuthRepository(
     fun getGlobalUiStyle(): String {
         val value = preferences.getString("global_ui_style", null)
             ?: preferences.getString("player_controls_style", null)
-        return when (value) {
-            "modern" -> "modern"
-            else -> "classic"
-        }
+        return GlobalUiStyle.resolve(value, context.isTelevision())
     }
     fun setGlobalUiStyle(value: String) {
-        preferences.edit().putString("global_ui_style", if (value == "modern") "modern" else "classic").apply()
+        preferences.edit().putString("global_ui_style", GlobalUiStyle.resolve(value, context.isTelevision())).apply()
     }
 
     fun getPlayerUiStyle(): String {
+        if (context.isTelevision()) return "global"
         return preferences.getString("player_ui_style", "global") ?: "global"
     }
 
@@ -304,8 +306,8 @@ class AuthRepository(
         core.loginWithToken(authKey)
     }
 
-    suspend fun loginWithFacebook(token: String) {
-        core.loginWithFacebook(token)
+    suspend fun loginWithFacebook(email: String, loginToken: String) {
+        core.login(email, loginToken, facebook = true)
     }
 
     suspend fun login(email: String, password: String) {
@@ -321,6 +323,9 @@ class AuthRepository(
     }
 
     fun isAuthenticated(): Boolean = core.isAuthenticated()
+
+    /** Id of the account profile the core is logged in with. */
+    fun currentUserId(): String? = runCatching { core.getCtx().profile.auth?.user?.id }.getOrNull()
 
     suspend fun updateSettings(newSettings: com.stremio.core.types.profile.Profile.Settings) {
         core.updateSettings(newSettings)

@@ -10,7 +10,7 @@ import com.stremio.core.Storage
  */
 class AndroidStorage(context: Context) : Storage {
     private val prefs = context.applicationContext
-        .getSharedPreferences("stremio_core_storage", Context.MODE_PRIVATE)
+        .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
     override fun get(key: String): Storage.Result<String?> {
         return try {
@@ -29,5 +29,9 @@ class AndroidStorage(context: Context) : Storage {
         } catch (e: Exception) {
             Storage.Result.Err(e.message ?: "Failed to write key $key")
         }
+    }
+
+    companion object {
+        const val PREFERENCES = "stremio_core_storage"
     }
 }

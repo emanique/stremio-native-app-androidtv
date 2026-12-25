@@ -1,5 +1,8 @@
 package com.stremio.mobile.presentation.components
 
+import com.stremio.mobile.core.theme.StremioBackground
+import com.stremio.mobile.core.theme.DarkBackground
+import com.stremio.mobile.core.theme.AppThemes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,8 +64,10 @@ fun FeaturedHeroPager(
 
     val pagerState = rememberPagerState(pageCount = { items.size })
 
+    val isTv = LocalIsTv.current
     LaunchedEffect(key1 = items) {
-        while (true) {
+        // With a remote control the page would move away from the focus.
+        while (!isTv) {
             kotlinx.coroutines.delay(5000)
             if (!pagerState.isScrollInProgress) {
                 val nextPage = (pagerState.currentPage + 1) % items.size
@@ -127,6 +132,7 @@ fun FeaturedHeroCard(
             .padding(start = ScreenGutter, end = ScreenGutter)
             .clip(RoundedCornerShape(26.dp))
             .background(CardFallback)
+            .tvFocusMemory()
             .clickable { onClick(item) },
     ) {
         AsyncImage(
@@ -161,7 +167,7 @@ fun FeaturedHeroCard(
                         colorStops = arrayOf(
                             0.0f to Color.Transparent,
                             0.68f to Color.Transparent,
-                            1.0f to Color(0xFF050515),
+                            1.0f to if (AppThemes.current.isLight) DarkBackground else StremioBackground,
                         ),
                     ),
                 ),

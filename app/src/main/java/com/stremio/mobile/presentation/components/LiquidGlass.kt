@@ -137,7 +137,7 @@ fun LiquidGlassCard(
     val currentGlassAlpha = LocalGlassAlpha.current
     val theme = LocalGlobalUiTheme.current
     val tuning = theme.liquidGlassTuning.clamped()
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) (LocalGlassLegibility.current ?: GlassLegibility.Default) else GlassLegibility.Default
     val surfaceAlpha = (tuning.surfaceAlpha * (currentGlassAlpha / LIQUID_GLASS_RECOMMENDED_GLOBAL_ALPHA) * legibility.surfaceAlphaBoost).coerceIn(0f, 0.90f)
     val borderAlpha = (tuning.borderAlpha * legibility.borderAlphaBoost).coerceIn(0f, 1f)
 
@@ -317,7 +317,7 @@ fun StaticGlassCard(
     val alpha = LocalGlassAlpha.current.coerceIn(0f, 0.6f)
     val theme = LocalGlobalUiTheme.current
     val tuning = theme.liquidGlassTuning.clamped()
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) (LocalGlassLegibility.current ?: GlassLegibility.Default) else GlassLegibility.Default
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
@@ -343,7 +343,7 @@ fun StaticGlassButton(
     val alpha = LocalGlassAlpha.current.coerceIn(0f, 0.6f)
     val theme = LocalGlobalUiTheme.current
     val tuning = theme.liquidGlassTuning.clamped()
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) (LocalGlassLegibility.current ?: GlassLegibility.Default) else GlassLegibility.Default
     val shape = RoundedCornerShape(999.dp)
     Box(
         modifier = modifier
@@ -377,7 +377,7 @@ fun StaticGlassIconButton(
     val alpha = LocalGlassAlpha.current.coerceIn(0f, 0.6f)
     val theme = LocalGlobalUiTheme.current
     val tuning = theme.liquidGlassTuning.clamped()
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) (LocalGlassLegibility.current ?: GlassLegibility.Default) else GlassLegibility.Default
     val resolvedIconTint = if (iconTint.isSpecified) iconTint else legibility.foreground
     val shape = CircleShape
     Box(
@@ -412,7 +412,7 @@ fun StaticGlassChip(
     val alpha = LocalGlassAlpha.current.coerceIn(0f, 0.6f)
     val theme = LocalGlobalUiTheme.current
     val tuning = theme.liquidGlassTuning.clamped()
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) (LocalGlassLegibility.current ?: GlassLegibility.Default) else GlassLegibility.Default
     val shape = RoundedCornerShape(999.dp)
     val clickableModifier = if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier
     Box(

@@ -1,5 +1,10 @@
 package com.stremio.mobile.presentation.screens
 
+import androidx.compose.runtime.remember
+import com.stremio.mobile.core.isTelevision
+import com.stremio.mobile.data.model.GlobalUiStyle
+import androidx.compose.ui.platform.LocalContext
+import com.stremio.mobile.core.theme.AppThemes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -37,6 +42,7 @@ fun InterfaceSettingsScreen(
         modifier = Modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        val context = LocalContext.current
         SettingsHeader(title = "Interface Settings", onBack = onBack)
 
 
@@ -51,10 +57,8 @@ fun InterfaceSettingsScreen(
                 "rus" to "Russian",
                 "zho" to "Chinese"
             )
-            val uiStyles = listOf(
-                "classic" to "Classic",
-                "modern" to "Modern (Liquid Glass)",
-            )
+            val isTelevision = remember(context) { context.isTelevision() }
+            val uiStyles = remember(isTelevision) { GlobalUiStyle.options(isTelevision) }
             val glassEffects = listOf(
                 "balanced" to "Balanced",
                 "full" to "Full Blur",
@@ -75,10 +79,19 @@ fun InterfaceSettingsScreen(
             )
 
             SettingsDropdownRow(
+                title = "Theme",
+                selectedValue = AppThemes.current.id,
+                options = AppThemes.ALL.map { it.id to it.name },
+                onSelect = { AppThemes.select(context, it) },
+                description = "The same themes as the web player and the Windows app"
+            )
+
+            SettingsDropdownRow(
                 title = "Global UI Style",
                 selectedValue = globalUiStyle,
                 options = uiStyles,
                 onSelect = onSetGlobalUiStyle,
+                description = if (isTelevision) "Large focus and every screen within reach of the remote control" else null,
             )
 
             val fonts = AppFont.entries.map { it to it.displayName }

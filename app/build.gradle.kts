@@ -3,9 +3,6 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.gms.google-services")
-    id("com.google.firebase.crashlytics")
-    id("com.google.firebase.firebase-perf")
 }
 
 fun stringPropertyOrEnv(name: String): String? =
@@ -58,6 +55,8 @@ android {
         ndk {
             abiFilters.addAll(supportedAbis)
         }
+        // Where the app looks for its own updates.
+        buildConfigField("String", "RELEASES_REPO", "\"${stringPropertyOrEnv("RELEASES_REPO")!!}\"")
         buildConfigField("String", "POSTHOG_API_KEY", "\"$posthogApiKey\"")
         buildConfigField("String", "POSTHOG_HOST", "\"$posthogHost\"")
     }
@@ -138,6 +137,8 @@ dependencies {
     implementation(files("libs/rustls-platform-verifier-0.1.1.aar"))
 
     implementation("androidx.media3:media3-exoplayer:1.10.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.10.1")
+    implementation("androidx.media3:media3-extractor:1.10.1")
     implementation("androidx.media3:media3-ui:1.10.1")
     implementation("androidx.media3:media3-session:1.10.1")
     implementation(project(":mpv-android-lib"))
@@ -149,12 +150,9 @@ dependencies {
     implementation("com.github.Stremio:stremio-core-kotlin:1.15.0")
     implementation("com.jakewharton.timber:timber:5.0.1")
     debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
-    implementation(platform("com.google.firebase:firebase-bom:34.15.0"))
-    implementation("com.google.firebase:firebase-analytics")
-    implementation("com.google.firebase:firebase-crashlytics")
-    implementation("com.google.firebase:firebase-perf")
     implementation("com.posthog:posthog-android:3.51.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
 data class StreamServerTarget(
     val taskSuffix: String,
@@ -172,13 +170,7 @@ val streamServerTargets = listOf(
     StreamServerTarget("X86_64", "x86_64", "x86_64-linux-android", "x64-android", "x64", "X86_64"),
 )
 
-val externalStreamServerRoot = projectDir.resolve("../../stream-server").normalize()
-val submoduleStreamServerRoot = rootProject.file("stream-server")
-val streamServerRoot = when {
-    externalStreamServerRoot.resolve("server/Cargo.toml").isFile -> externalStreamServerRoot
-    submoduleStreamServerRoot.resolve("server/Cargo.toml").isFile -> submoduleStreamServerRoot
-    else -> externalStreamServerRoot
-}
+val streamServerRoot = rootProject.file("stream-server")
 val vcpkgRoot = stringPropertyOrEnv("VCPKG_ROOT") ?: "C:\\vcpkg"
 
 streamServerTargets.forEach { target ->

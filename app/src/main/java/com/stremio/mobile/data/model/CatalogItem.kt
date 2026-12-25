@@ -14,4 +14,9 @@ data class CatalogItem(
     val remainingEpisodes: Int? = null,
     val continueWatchingVideoId: String? = null,
     val isContinueWatching: Boolean = false,
+    val description: String? = null,
+    val runtime: String? = null,
+    val logo: String? = null,
+    val genres: List<String> = emptyList(),
+    val cast: List<String> = emptyList(),
 )

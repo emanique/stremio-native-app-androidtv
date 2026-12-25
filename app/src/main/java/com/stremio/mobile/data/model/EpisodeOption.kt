@@ -9,4 +9,5 @@ data class EpisodeOption(
     val releaseDate: String?,
     val watched: Boolean,
     val isCurrent: Boolean,
+    val overview: String? = null,
 )

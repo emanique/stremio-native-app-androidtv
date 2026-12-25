@@ -1,11 +1,14 @@
 package com.stremio.mobile.di
 
+import com.stremio.mobile.data.repository.AccountProfilesRepository
 import android.content.Context
 import timber.log.Timber
 import com.stremio.mobile.core.StremioCore
 import com.stremio.mobile.player.PlaybackManager
 import com.stremio.mobile.server.StubStreamingServerController
 import com.stremio.mobile.server.StreamingServerController
+import com.stremio.mobile.server.SelectableServerController
+import com.stremio.mobile.server.ServerSelectionStore
 import com.stremio.mobile.server.JniStreamingServerController
 
 import com.stremio.mobile.data.repository.AddonRepository
@@ -27,6 +30,7 @@ class AppContainer(context: Context) {
     }
 
     val authRepository = AuthRepository(core, context.applicationContext)
+    val accountProfilesRepository = AccountProfilesRepository(context.applicationContext)
     val boardRepository = BoardRepository(core)
     val catalogRepository = CatalogRepository(core)
     val addonRepository = AddonRepository(core)
@@ -34,11 +38,16 @@ class AppContainer(context: Context) {
     val updateRepository = UpdateRepository(context.applicationContext)
     val apkInstaller = ApkInstaller(context.applicationContext)
 
-    val serverController: StreamingServerController = try {
+    val serverSelection = ServerSelectionStore(context.applicationContext)
+
+    private val localServerController: StreamingServerController = try {
         JniStreamingServerController(context, useForegroundService = { authRepository.isServerInForeground() })
     } catch (e: UnsatisfiedLinkError) {
         Timber.e(e, "Failed to load stream_server JNI, falling back to Stub")
         StubStreamingServerController()
     }
+
+    val serverController: StreamingServerController =
+        SelectableServerController(localServerController, serverSelection)
 
 }

@@ -6,9 +6,12 @@ data class LocalStreamSelection(
     val name: String,
     val description: String?,
     val quality: String?,
+    val sourceId: String? = null,
 ) {
-    fun matches(option: StreamOption): Boolean {
+    /** [optionSourceId] says it best: the text of a source changes, for example with its seeds. */
+    fun matches(option: StreamOption, optionSourceId: String?): Boolean {
         if (option.key == key) return true
+        if (sourceId != null && sourceId == optionSourceId) return true
         return option.addonTitle == addonTitle &&
             option.name == name &&
             option.description == description &&

@@ -1,5 +1,12 @@
 package com.stremio.mobile.presentation.screens
 
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import com.stremio.mobile.presentation.components.tvInitialFocus
+import com.stremio.mobile.core.theme.overlayTint
+import com.stremio.mobile.core.theme.TextPrimary
+import com.stremio.mobile.data.repository.AccountProfile
+import com.stremio.mobile.presentation.components.ProfileImage
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,9 +27,11 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DropdownMenuItem
@@ -59,6 +68,8 @@ enum class SettingsSubScreen {
     Interface,
     Player,
     Streaming,
+    ServerConfig,
+    Profiles,
     Android,
     LiquidGlassLab,
     Info,
@@ -67,9 +78,15 @@ enum class SettingsSubScreen {
 @Composable
 fun SettingsPanel(
     email: String?,
+    profile: AccountProfile?,
+    onSwitchProfile: () -> Unit,
     onLogout: () -> Unit,
     onNavigateTo: (SettingsSubScreen) -> Unit,
+    lastOpened: SettingsSubScreen? = null,
 ) {
+    // The first element is the log out button, so the focus of a television starts further down.
+    val focusedRow = lastOpened ?: SettingsSubScreen.Profiles
+
     Column(
         modifier = Modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -91,29 +108,36 @@ fun SettingsPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AccountCircle,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(36.dp)
-                    )
+                    if (profile != null) {
+                        ProfileImage(profile.imageUrl, profile.name, 44.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.AccountCircle,
+                            contentDescription = null,
+                            tint = TextPrimary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
                     Column {
                         Text(
-                            text = email ?: "Stremio Account",
-                            color = Color.White,
+                            text = profile?.name ?: email ?: "Stremio Account",
+                            color = TextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = if (email != null) "Logged in" else "Guest Mode",
+                            text = if (email == null) "Guest Mode" else if (profile != null) email else "Logged in",
                             color = MutedText,
                             fontSize = 13.sp,
                         )
                     }
                 }
+                if (profile != null) {
+                    ThemedButton(text = "Switch profile", onClick = onSwitchProfile, modifier = Modifier.fillMaxWidth())
+                }
                 AuthButton(
                     text = "Log out",
-                    containerColor = Color(0x15FFFFFF),
+                    containerColor = overlayTint(0.08f),
                     onClick = onLogout,
                 )
             }
@@ -124,47 +148,68 @@ fun SettingsPanel(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SettingsMenuRow(
+                icon = Icons.Outlined.People,
+                title = "Profiles",
+                description = "Create and edit the profiles of this account",
+                onClick = { onNavigateTo(SettingsSubScreen.Profiles) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.Profiles),
+            )
+            SettingsMenuRow(
                 icon = Icons.Outlined.Extension,
                 title = "Addons",
                 description = "Manage installed and community addons",
-                onClick = { onNavigateTo(SettingsSubScreen.Addons) }
+                onClick = { onNavigateTo(SettingsSubScreen.Addons) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.Addons),
             )
             SettingsMenuRow(
                 icon = Icons.Outlined.AccountCircle,
                 title = "General Settings",
                 description = "Trakt integration, support, and account links",
-                onClick = { onNavigateTo(SettingsSubScreen.General) }
+                onClick = { onNavigateTo(SettingsSubScreen.General) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.General),
             )
             SettingsMenuRow(
                 icon = Icons.Outlined.Language,
                 title = "Interface Settings",
                 description = "Language preferences and UI toggles",
-                onClick = { onNavigateTo(SettingsSubScreen.Interface) }
+                onClick = { onNavigateTo(SettingsSubScreen.Interface) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.Interface),
             )
             SettingsMenuRow(
                 icon = Icons.Outlined.PlayCircle,
                 title = "Player Settings",
                 description = "Subtitles, hardware decoding, and playback tools",
-                onClick = { onNavigateTo(SettingsSubScreen.Player) }
+                onClick = { onNavigateTo(SettingsSubScreen.Player) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.Player),
             )
             SettingsMenuRow(
                 icon = Icons.Outlined.Cloud,
                 title = "Streaming Server",
                 description = "Configure connections, cache, and peer limits",
-                onClick = { onNavigateTo(SettingsSubScreen.Streaming) }
+                onClick = { onNavigateTo(SettingsSubScreen.Streaming) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.Streaming),
+            )
+            SettingsMenuRow(
+                icon = Icons.Outlined.Dns,
+                title = "Server Config",
+                description = "Dashboard, cache and options of the selected server",
+                onClick = { onNavigateTo(SettingsSubScreen.ServerConfig) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.ServerConfig),
             )
             SettingsMenuRow(
                 icon = Icons.Outlined.Android,
                 title = "Android Settings",
                 description = "Auto-start on boot, WakeLock, and foreground service",
-                onClick = { onNavigateTo(SettingsSubScreen.Android) }
+                onClick = { onNavigateTo(SettingsSubScreen.Android) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.Android),
             )
 
             SettingsMenuRow(
                 icon = Icons.Outlined.Info,
                 title = "Info & About",
                 description = "App version, directories, and diagnostics info",
-                onClick = { onNavigateTo(SettingsSubScreen.Info) }
+                onClick = { onNavigateTo(SettingsSubScreen.Info) },
+                modifier = Modifier.tvInitialFocus(ready = focusedRow == SettingsSubScreen.Info),
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
@@ -190,11 +235,12 @@ private fun SettingsMenuRow(
     icon: ImageVector,
     title: String,
     description: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val triggerHaptic = rememberGlobalHapticFeedback()
     ThemedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         cornerRadius = 16.dp
     ) {
         Row(
@@ -216,13 +262,13 @@ private fun SettingsMenuRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = TextPrimary,
                     modifier = Modifier.size(24.dp)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = title,
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -246,7 +292,8 @@ private fun SettingsMenuRow(
 @Composable
 fun SettingsHeader(
     title: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    focusBelow: FocusRequester? = null,
 ) {
     val triggerHaptic = rememberGlobalHapticFeedback()
     Row(
@@ -259,9 +306,10 @@ fun SettingsHeader(
         Icon(
             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
             contentDescription = "Back",
-            tint = Color.White,
+            tint = TextPrimary,
             modifier = Modifier
                 .size(24.dp)
+                .focusProperties { if (focusBelow != null) down = focusBelow }
                 .clickable {
                     triggerHaptic()
                     onBack()
@@ -269,7 +317,7 @@ fun SettingsHeader(
         )
         Text(
             text = title,
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold
         )
@@ -300,7 +348,7 @@ fun SettingsToggleRow(
             ) {
                 Text(
                     text = title,
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -353,7 +401,7 @@ fun <T> SettingsDropdownRow(
             ) {
                 Text(
                     text = title,
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -379,7 +427,7 @@ fun <T> SettingsDropdownRow(
                 ) {
                     options.forEach { (value, label) ->
                         DropdownMenuItem(
-                            text = { Text(text = label, color = Color.White) },
+                            text = { Text(text = label, color = TextPrimary) },
                             onClick = {
                                 triggerHaptic()
                                 onSelect(value)
@@ -423,7 +471,7 @@ fun SettingsSliderRow(
                 ) {
                     Text(
                         text = title,
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -480,7 +528,7 @@ fun SettingsClickRow(
             ) {
                 Text(
                     text = title,
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )

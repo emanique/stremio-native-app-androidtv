@@ -1,5 +1,8 @@
 package com.stremio.mobile.presentation.components
 
+import com.stremio.mobile.core.theme.MutedText
+import com.stremio.mobile.core.theme.DialogSurface
+import com.stremio.mobile.core.theme.TextPrimary
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -81,8 +84,8 @@ fun StremioBottomBar(
     val barSurfaceAlpha = (tuning.surfaceAlpha * legibility.surfaceAlphaBoost).coerceIn(0.08f, 0.90f)
     val barBorderAlpha = (0.14f * legibility.borderAlphaBoost).coerceIn(0.08f, 0.44f)
     val barShadowAlpha = (tuning.shadowAlpha * legibility.shadowAlphaBoost).coerceIn(0f, 0.70f)
-    val selectedTabColor = if (theme.style == "modern") legibility.foreground else Color.White
-    val unselectedTabColor = if (theme.style == "modern") legibility.mutedForeground else Color(0xFF9B96A8)
+    val selectedTabColor = if (theme.style == "modern") legibility.foreground else TextPrimary
+    val unselectedTabColor = if (theme.style == "modern") legibility.mutedForeground else MutedText
     val selectedIconColor = if (theme.style == "modern" && theme.adaptiveGlassContrast) {
         legibility.foreground
     } else {
@@ -282,7 +285,7 @@ fun StremioBottomBar(
                         if (theme.style == "modern") {
                             legibility.surfaceTint.copy(alpha = (0.82f * legibility.surfaceAlphaBoost).coerceIn(0.56f, 0.94f))
                         } else {
-                            Color(0xE0131220)
+                            DialogSurface.copy(alpha = 0.92f)
                         }
                     )
                     .border(0.7.dp, Color.White.copy(alpha = barBorderAlpha), barShape)

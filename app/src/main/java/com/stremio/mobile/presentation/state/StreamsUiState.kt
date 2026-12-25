@@ -11,6 +11,8 @@ data class StreamsUiState(
     val isSeries: Boolean = false,
     val isLoading: Boolean = false,
     val isResolving: Boolean = false,
+    /** The last source is being opened by itself, from Continue Watching. */
+    val isResuming: Boolean = false,
     val error: String? = null,
     val streams: List<StreamOption> = emptyList(),
     val episodes: List<EpisodeOption> = emptyList(),

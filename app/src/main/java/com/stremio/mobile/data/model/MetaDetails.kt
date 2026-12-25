@@ -9,6 +9,9 @@ data class MetaDetails(
     val runtime: String? = null,
     val year: String? = null,
     val trailer: String? = null,
+    val trailerYoutubeIds: List<String> = emptyList(),
+    val inLibrary: Boolean = false,
+    val rating: stremio.core.types.Rating? = null,
     val isLoading: Boolean = false,
     val error: String? = null,
 )

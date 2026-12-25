@@ -1,5 +1,10 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.presentation.components.tvInitialFocus
+import com.stremio.mobile.presentation.components.tvIndicationOr
+import com.stremio.mobile.presentation.components.tvSkipFocus
+import com.stremio.mobile.core.theme.TextPrimary
+import com.stremio.mobile.core.theme.DialogSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,7 +91,7 @@ fun DetailSheet(
             .fillMaxWidth()
             .heightIn(min = 420.dp, max = maxSheetHeight)
             .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-            .background(Color(0xF2141422))
+            .background(DialogSurface)
             .pointerInput(Unit) {
                 var dragAccumulator = 0f
                 var hasTriggered = false
@@ -125,7 +130,7 @@ fun DetailSheet(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color(0x66000000), Color(0xFF10101D)),
+                            colors = listOf(Color(0x66000000), DialogSurface),
                         ),
                     ),
             )
@@ -138,6 +143,7 @@ fun DetailSheet(
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(Color(0x66000000))
+                    .tvSkipFocus()
                     .clickable(onClick = onBack)
                     .padding(10.dp),
             )
@@ -151,7 +157,7 @@ fun DetailSheet(
         ) {
             Text(
                 text = details.item.name,
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = 22.sp,
                 lineHeight = 27.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -171,7 +177,7 @@ fun DetailSheet(
             } else {
                 Text(
                     text = details.description ?: "No summary available.",
-                    color = Color(0xFFE4E0EE),
+                    color = TextPrimary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                     maxLines = 5,
@@ -206,6 +212,7 @@ fun DetailSheet(
                     imageVector = Icons.Outlined.PlayArrow,
                     onClick = onOpenStreams,
                     modifier = Modifier
+                        .tvInitialFocus(ready = !details.isLoading)
                         .weight(1f)
                         .height(52.dp),
                     enabled = !details.isLoading,
@@ -319,7 +326,7 @@ private fun DetailLiquidActionButton(
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = tvIndicationOr(null),
                 enabled = enabled,
             ) {
                 triggerHaptic()

@@ -1,5 +1,9 @@
 package com.stremio.mobile.presentation.viewmodel
 
+import java.io.IOException
+import com.stremio.mobile.presentation.screens.AccountProfilesUiState
+import com.stremio.mobile.data.repository.AccountProfilesRepository
+import com.stremio.mobile.data.repository.AccountProfile
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +14,7 @@ import com.stremio.core.runtime.RuntimeEvent
 import com.stremio.core.runtime.msg.Event
 import com.stremio.mobile.core.CoreStream
 import com.stremio.mobile.core.StremioCore
+import com.stremio.mobile.core.isTelevision
 import com.stremio.mobile.core.utils.parseStreamDescription
 import com.stremio.mobile.data.model.*
 import com.stremio.mobile.data.repository.*
@@ -22,6 +27,9 @@ import com.stremio.mobile.player.PlayerTrackOption
 import com.stremio.mobile.core.theme.AppFont
 import timber.log.Timber
 import com.stremio.mobile.presentation.state.*
+import com.stremio.mobile.server.ServerAddons
+import com.stremio.mobile.server.ServerSelection
+import com.stremio.mobile.server.ServerSelectionStore
 import com.stremio.mobile.server.StreamingServerController
 import com.stremio.mobile.server.StreamingServerState
 import com.stremio.mobile.server.formatServerErrorMessage
@@ -43,18 +51,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+/** How long to look for the next episode, and to wait for the source that goes on with this one. */
+const val NEXT_EPISODE_TIMEOUT_MS = 30_000L
+private const val NEXT_EPISODE_SOURCE_WAIT_MS = 6_000L
+
+/** How long the details of a series may take to bring its episodes. */
+const val EPISODES_TIMEOUT_MS = 15_000L
+
 class MainViewModel(
     private val authRepository: AuthRepository,
+    private val accountProfilesRepository: AccountProfilesRepository,
     private val boardRepository: BoardRepository,
     private val catalogRepository: CatalogRepository,
     private val addonRepository: AddonRepository,
@@ -62,12 +81,17 @@ class MainViewModel(
     private val updateRepository: UpdateRepository,
     private val apkInstaller: ApkInstaller,
     private val serverController: StreamingServerController,
+    private val serverSelectionStore: ServerSelectionStore,
     private val core: StremioCore,
     appContext: Context,
 ) : ViewModel() {
     private val appContext = appContext.applicationContext
     private val latestIntentUri = MutableStateFlow<String?>(null)
     private val account = MutableStateFlow(authRepository.accountFromCore())
+    private val mutableAccountProfiles = MutableStateFlow(AccountProfilesUiState())
+    val accountProfiles: StateFlow<AccountProfilesUiState> = mutableAccountProfiles
+    private val mutableProfilePickerOpen = MutableStateFlow(false)
+    val isProfilePickerOpen: StateFlow<Boolean> = mutableProfilePickerOpen
     private var authInFlight = false
     private val selectedSection = MutableStateFlow(MainSection.Home)
     private val searchQuery = MutableStateFlow("")
@@ -84,7 +108,13 @@ class MainViewModel(
     private val selectedDetails = MutableStateFlow<MetaDetails?>(null)
     private val continueWatching = MutableStateFlow(CatalogShelf(title = "Continue Watching"))
     private val boardShelves = MutableStateFlow<List<CatalogShelf>>(emptyList())
-    private val requestedRequests = mutableSetOf<String>()
+    private val requestedRequests = RecentRequests()
+    /** The rows of the board on the screen, as far as known: the last ones shown. */
+    private val shownShelves = ArrayDeque<Int>()
+
+    /** Position in the core's board of each row on the screen: some rows are left out. */
+    @Volatile
+    private var shelfPositions = emptyList<Int>()
 
     @Volatile
     private var cachedBoard: com.stremio.core.models.CatalogsWithExtra? = null
@@ -125,6 +155,10 @@ class MainViewModel(
 
     private var lastServerActivityMs: Long = System.currentTimeMillis()
     private val IDLE_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
+        private val PROFILES_ON_START_MS = 30_000L
+        private val PROFILE_SWITCH_MS = 20_000L
+        private val MAX_SHOWN_SHELVES = 6
+        private val SERVER_ADDON_CHECKS_MS = listOf(3_000L, 12_000L)
     private val UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
 
     private val serverPingStatus = MutableStateFlow("Not checked")
@@ -291,7 +325,9 @@ class MainViewModel(
         refreshLibrary()
         observeCoreAuth()
         observeStreamingServer()
+        observeServerSelection()
         restoreCoreSession()
+        pickProfileOnStart()
         checkForUpdates(manual = true)
 
         startServer() // Always start the streaming server on app startup
@@ -307,7 +343,7 @@ class MainViewModel(
     private fun observeCoreAuth() {
         viewModelScope.launch {
             authRepository.getAccountStateFlow().collect { accountState ->
-                account.value = accountState
+                account.value = account.value.updatedByCore(accountState, isLoggingIn = authInFlight)
                 isRestoringSession.value = false
                 if (accountState.isAuthenticated && accountState.authKey != null) {
                     authInFlight = false
@@ -317,7 +353,6 @@ class MainViewModel(
                     if (!email.isNullOrBlank()) {
                         val hashedEmail = sha256(email)
                         com.posthog.PostHog.identify(hashedEmail)
-                        com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setUserId(hashedEmail)
                     }
                 }
             }
@@ -347,6 +382,185 @@ class MainViewModel(
         }
     }
 
+    val serverSelection: StateFlow<ServerSelection> get() = serverSelectionStore.selection
+
+    fun useServer(url: String) {
+        if (url == serverSelection.value.selected) return
+        serverSelectionStore.use(url)
+        onServerSelected()
+    }
+
+    /** Returns false when [url] is not a valid address. */
+    fun addServer(url: String): Boolean {
+        if (!serverSelectionStore.add(url)) return false
+        onServerSelected()
+        return true
+    }
+
+    fun removeServer(url: String) = serverSelectionStore.remove(url)
+
+    private fun onServerSelected() {
+        serverSettings.value = null
+        startServer()
+    }
+
+    /** The core keeps a copy of the server options and would send the old values back. */
+    fun reloadServerSettings() = core.reloadStreamingServer()
+
+    fun loadAccountProfiles() = updateAccountProfiles { }
+
+    fun openProfilePicker() {
+        mutableProfilePickerOpen.value = true
+        loadAccountProfiles()
+    }
+
+    fun closeProfilePicker() {
+        mutableProfilePickerOpen.value = false
+    }
+
+    /** As in the Windows app, an account with several profiles starts on "Who's watching?". */
+    private fun pickProfileOnStart() {
+        if (authRepository.getSavedAuthKey().isNullOrBlank()) return
+        viewModelScope.launch {
+            val loaded = withTimeoutOrNull(PROFILES_ON_START_MS) {
+                accountProfiles.first { it.profiles.isNotEmpty() || it.error != null }
+            }
+            if (loaded != null && loaded.profiles.size > 1 && !isPlayerOpen.value) mutableProfilePickerOpen.value = true
+        }
+    }
+
+    fun saveAccountProfile(profile: AccountProfile?, name: String, avatar: Int?, pin: String) = updateAccountProfiles {
+        if (profile == null) {
+            accountProfilesRepository.create(name, avatar, pin)
+        } else {
+            val gravatar = profile.gravatar.takeIf { avatar == null }
+            accountProfilesRepository.update(profile.id, name, avatar, pin, gravatar)
+        }
+    }
+
+    fun deleteAccountProfile(profile: AccountProfile) = updateAccountProfiles {
+        accountProfilesRepository.delete(profile.id)
+    }
+
+    /** The selected server and its cache stay the same: they do not depend on the profile. */
+    fun switchAccountProfile(profile: AccountProfile, pin: String) {
+        mutableAccountProfiles.value = mutableAccountProfiles.value.copy(isLoading = true, error = null)
+        viewModelScope.launch {
+            runCatching {
+                val key = accountProfilesRepository.authenticate(profile, pin)
+                closePlayer()
+                authRepository.loginWithToken(key)
+                // Not by the key: Stremio answers the login with a new one.
+                withTimeoutOrNull(PROFILE_SWITCH_MS) {
+                    while (authRepository.currentUserId() != profile.id) delay(200)
+                } ?: throw IOException("Stremio did not answer")
+            }.onSuccess {
+                mutableAccountProfiles.value = mutableAccountProfiles.value.let { state ->
+                    state.copy(profiles = state.profiles.map { it.copy(isCurrent = it.id == profile.id) })
+                }
+                closeProfilePicker()
+                loadAccountProfiles()
+            }.onFailure { error ->
+                mutableAccountProfiles.value =
+                    mutableAccountProfiles.value.copy(isLoading = false, error = error.message ?: "Could not switch profile")
+            }
+        }
+    }
+
+    /** Runs [change] and reads the profiles again, whatever its result. */
+    private fun updateAccountProfiles(change: suspend () -> Unit) {
+        val key = account.value.authKey ?: return
+        mutableAccountProfiles.value = mutableAccountProfiles.value.copy(isLoading = true, error = null)
+        viewModelScope.launch {
+            val changeError = runCatching { change() }.exceptionOrNull()
+            val result = runCatching { accountProfilesRepository.list(key) }
+            val profiles = result.getOrDefault(mutableAccountProfiles.value.profiles)
+            mutableAccountProfiles.value = AccountProfilesUiState(
+                profiles = profiles,
+                error = (changeError ?: result.exceptionOrNull())?.let { it.message ?: "The profiles could not be read" },
+            )
+            if (result.isSuccess) accountProfilesRepository.shareAddons(key, profiles)
+        }
+    }
+
+    private fun observeServerSelection() {
+        // The core converts streams and reads statistics with the address in the profile settings,
+        // and a new account or profile brings the default one.
+        viewModelScope.launch {
+            combine(serverSelection, authRepository.getProfileSettingsFlow()) { selection, settings ->
+                selection.selected to settings
+            }.collect { (selected, settings) ->
+                if (settings.streamingServerUrl.trimEnd('/') != selected) {
+                    core.updateSettings(settings.copy(streamingServerUrl = "$selected/"))
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(serverController.state, account) { server, account ->
+                // Add-ons belong to the account: one at 127.0.0.1 would not work on the other devices.
+                (server as? StreamingServerState.Ready)?.baseUrl
+                    ?.takeIf { it != ServerSelectionStore.LOCAL_URL }
+                    ?.let { it to account.authKey }
+            }.distinctUntilChanged().collectLatest { selection ->
+                val (baseUrl, _) = selection ?: return@collectLatest
+                // Every account and profile brings its own add-ons a little after it opens,
+                // which replace the ones that are here: look again when they had time to arrive.
+                for (wait in SERVER_ADDON_CHECKS_MS) {
+                    delay(wait)
+                    ServerAddons.PATHS.forEach { path -> installServerAddon(baseUrl, path) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Makes sure the open account has the add-on served by the streaming server in use, so that
+     * what the server has is the same for every account. The same add-on of another server, such as
+     * the one inside another device, is removed.
+     */
+    private suspend fun installServerAddon(baseUrl: String, path: String) {
+        val transportUrl = "$baseUrl/$path"
+        val installed = withTimeoutOrNull(10_000) {
+            core.addons().mapNotNull { state ->
+                (state.catalog?.content as? com.stremio.core.models.LoadableAddonCatalog.Content.Ready)
+                    ?.value?.items?.takeIf { state.selected?.request?.base?.isEmpty() == true }
+            }.first()
+        } ?: return
+        if (installed.none { it.transportUrl == transportUrl }) {
+            val exists = withContext(Dispatchers.IO) {
+                runCatching {
+                    val connection = URL(transportUrl).openConnection() as HttpURLConnection
+                    connection.connectTimeout = 5_000
+                    connection.readTimeout = 5_000
+                    try { connection.responseCode == 200 } finally { connection.disconnect() }
+                }.getOrDefault(false)
+            }
+            if (!exists) return
+            // Read again and again instead of waiting for the event: a server in the same network
+            // can answer before anyone listens, and then the event never comes.
+            core.loadAddonDetails(transportUrl)
+            val addon = withTimeoutOrNull(15_000) {
+                var found: com.stremio.core.types.addon.AddonDescriptor? = null
+                while (found == null) {
+                    delay(200)
+                    found = core.getAddonDetails().takeIf { it.selected?.transportUrl == transportUrl }
+                        ?.let { it.remoteAddon?.content as? com.stremio.core.models.LoadableDescriptor.Content.Ready }?.value
+                }
+                found
+            }
+            if (addon == null) {
+                Timber.w("The server add-on %s could not be read", transportUrl)
+                return
+            }
+            core.installAddon(addon)
+            Timber.i("Installed server add-on %s", transportUrl)
+        }
+        installed.filter { it.transportUrl != transportUrl && it.transportUrl.endsWith("/$path") }.forEach {
+            core.uninstallAddon(it)
+            Timber.i("Removed the add-on of another server %s", it.transportUrl)
+        }
+    }
+
     private fun observeStreamingServer() {
         viewModelScope.launch {
             core.streamingServerFlow().collect { server ->
@@ -368,10 +582,6 @@ class MainViewModel(
                     event = "Streaming Server State Changed",
                     properties = mapOf("new_state" to stateName)
                 )
-                com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setCustomKey("server_state", stateName)
-                if (state is StreamingServerState.Failed) {
-                    com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setCustomKey("server_error", formatServerErrorMessage(state.message))
-                }
 
                 if (state is StreamingServerState.Ready) {
                     fetchStreamingServerSettingsDirectly()
@@ -437,7 +647,8 @@ class MainViewModel(
                     )
                     serverSettings.value = newSettings
                     isSeedingEnabled.value = settingsObj.optBoolean("seedingEnabled", true)
-                    core.updateStreamingServerSettings(newSettings)
+                    // A remote server keeps its own settings; never write them back from here.
+                    if (serverSelection.value.isLocal) core.updateStreamingServerSettings(newSettings)
                 }
             }
         }
@@ -629,10 +840,7 @@ class MainViewModel(
         } else {
             com.posthog.PostHog.optOut()
         }
-        
-        com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
-            .setCrashlyticsCollectionEnabled(enabled)
-    }
+            }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
         authRepository.setAutoUpdateEnabled(enabled)
@@ -783,7 +991,7 @@ class MainViewModel(
 
     fun setGlobalUiStyle(value: String) {
         authRepository.setGlobalUiStyle(value)
-        globalUiStyle.value = if (value == "modern") "modern" else "classic"
+        globalUiStyle.value = authRepository.getGlobalUiStyle()
     }
 
     fun setPlayerUiStyle(value: String) {
@@ -883,12 +1091,16 @@ class MainViewModel(
 
     private fun observeBoard() {
         viewModelScope.launch {
-            boardRepository.getBoardFlow()
-                .map { board -> board to boardRepository.extractBoardShelves(board) }
+            combine(boardRepository.getBoardFlow(), serverSelection) { board, server ->
+                val shelves = boardRepository.extractBoardShelves(board).withIndex()
+                    .filterNot { ServerAddons.isOfAnotherServer(it.value.seeAllRequest?.base, server.selected) }
+                board to shelves
+            }
                 .flowOn(Dispatchers.Default)
                 .collect { (board, shelves) ->
                     cachedBoard = board
-                    boardShelves.value = shelves
+                    shelfPositions = shelves.map { it.index }
+                    boardShelves.value = shelves.map { it.value }
                     if (board.catalogs.isNotEmpty()) {
                         val toPreload = board.catalogs.take(5)
                             .flatMap { catalog -> catalog.pages.filter { it.content == null } }
@@ -898,12 +1110,22 @@ class MainViewModel(
                             requestedRequests.addAll(toPreload)
                             boardRepository.loadBoardRange(0, minOf(board.catalogs.size - 1, 4))
                         }
+                        // Another account or add-on makes the board again, with every row empty.
+                        shownShelves.forEach(::loadShelf)
                     }
                 }
         }
     }
 
-    fun onShelfVisible(shelfIndex: Int) {
+    fun onShelfVisible(rowIndex: Int) {
+        val shelfIndex = shelfPositions.getOrNull(rowIndex) ?: return
+        shownShelves.remove(shelfIndex)
+        shownShelves.addLast(shelfIndex)
+        if (shownShelves.size > MAX_SHOWN_SHELVES) shownShelves.removeFirst()
+        loadShelf(shelfIndex)
+    }
+
+    private fun loadShelf(shelfIndex: Int) {
         val board = cachedBoard ?: return
         var currentShelfIdx = 0
         var foundCatalogIdx = -1
@@ -951,8 +1173,18 @@ class MainViewModel(
 
     private fun observeDiscover() {
         viewModelScope.launch {
-            catalogRepository.getDiscoverFlow().collect { discover ->
-                discoverCatalogWithFilters.value = discover
+            combine(catalogRepository.getDiscoverFlow(), serverSelection) { discover, server ->
+                discover to server.selected
+            }.collect { (discover, server) ->
+                discoverCatalogWithFilters.value = discover.copy(
+                    selectable = discover.selectable.copy(
+                        catalogs = discover.selectable.catalogs
+                            .filterNot { ServerAddons.isOfAnotherServer(it.request.base, server) },
+                    ),
+                )
+                if (ServerAddons.isOfAnotherServer(discoverCatalogRequest.value?.base, server)) {
+                    discoverCatalogRequest.value = null
+                }
                 var req = discoverCatalogRequest.value
                 if (req == null) {
                     val movieType = discover.selectable.types.find { it.type.lowercase() == "movie" }
@@ -1060,7 +1292,7 @@ class MainViewModel(
                             }
                             catalogRepository.extractStreams(details)
                                 .mapIndexed { index, coreStream -> buildStreamOption(index, coreStream) }
-                                .firstOrNull { rememberedSelection.matches(it) }
+                                .firstOrNull { rememberedSelection.matches(it, core.sourceId(it.core.stream)) }
                         }
                         .first { it != null }
                 }
@@ -1099,19 +1331,10 @@ class MainViewModel(
                             val videos = catalogRepository.extractVideos(details)
                             if (videos.isNotEmpty()) {
                                 val seasons = videos.mapNotNull { it.seriesInfo?.season?.toInt() }.distinct().sorted()
-                                val defaultSeason = defaultSeasonForVideos(videos) ?: seasons.firstOrNull()
-                                val episodes = videos.map { video ->
-                                    EpisodeOption(
-                                        videoId = video.id,
-                                        season = video.seriesInfo?.season?.toInt() ?: 0,
-                                        episode = video.seriesInfo?.episode?.toInt() ?: 0,
-                                        title = video.title,
-                                        thumbnail = video.thumbnail,
-                                        releaseDate = formatReleaseDate(video.released),
-                                        watched = video.watched,
-                                        isCurrent = video.currentVideo,
-                                    )
-                                }
+                                val defaultSeason = defaultSeasonForVideos(videos)
+                                    ?: seasons.firstOrNull { it > 0 }
+                                    ?: seasons.firstOrNull()
+                                val episodes = videos.map(::episodeOption)
                                 if (streams.value.isOpen) {
                                     streams.value = streams.value.copy(
                                         isLoading = false,
@@ -1158,6 +1381,11 @@ class MainViewModel(
     }
 
     fun selectEpisode(episode: EpisodeOption) {
+        cancelResume()
+        showEpisode(episode)
+    }
+
+    private fun showEpisode(episode: EpisodeOption) {
         val item = streams.value.forItem ?: return
         streamsJob?.cancel()
         streams.value = streams.value.copy(
@@ -1207,6 +1435,8 @@ class MainViewModel(
     }
 
     fun backToEpisodes() {
+        cancelResume()
+        if (!playerOpen.value) playJob?.cancel()
         streams.value = streams.value.copy(
             selectedVideoId = null,
             selectedEpisodeLabel = null,
@@ -1215,6 +1445,18 @@ class MainViewModel(
             error = null,
         )
     }
+
+    private fun episodeOption(video: com.stremio.core.types.resource.Video) = EpisodeOption(
+        videoId = video.id,
+        season = video.seriesInfo?.season?.toInt() ?: 0,
+        episode = video.seriesInfo?.episode?.toInt() ?: 0,
+        title = video.title,
+        thumbnail = video.thumbnail,
+        releaseDate = formatReleaseDate(video.released),
+        watched = video.watched,
+        isCurrent = video.currentVideo,
+        overview = video.overview?.takeIf { it.isNotBlank() },
+    )
 
     private fun defaultSeasonForVideos(videos: List<com.stremio.core.types.resource.Video>): Int? {
         val currentVideo = videos.firstOrNull { it.currentVideo }
@@ -1360,7 +1602,7 @@ class MainViewModel(
                             )
                         )
                         streams.value = streams.value.copy(
-                            isResolving = false,
+                            isResolving = false, isResuming = false,
                             error = errorMsg,
                         )
                         return@launch
@@ -1379,7 +1621,7 @@ class MainViewModel(
                         "error_message" to "Could not resolve a playable stream."
                     )
                 )
-                streams.value = streams.value.copy(isResolving = false, error = "Could not resolve a playable stream.")
+                streams.value = streams.value.copy(isResolving = false, isResuming = false, error = "Could not resolve a playable stream.")
                 return@launch
             }
             com.posthog.PostHog.capture(
@@ -1399,7 +1641,7 @@ class MainViewModel(
             showNoSeedsBanner.value = false
             noSeedsReason.value = null
             unhealthySinceMs = null
-            streams.value = streams.value.copy(isResolving = false, isOpen = false)
+            streams.value = streams.value.copy(isResolving = false, isResuming = false, isOpen = false)
             playerOpen.value = true
             observeAddonSubtitlesForPlayback()
             startHealthWatch(option)
@@ -1411,7 +1653,7 @@ class MainViewModel(
             return true
         }
         val directUrl = runCatching { core.directUrl(option.core.stream) }.getOrNull()
-        return directUrl?.startsWith(StremioCore.STREAMING_SERVER_BASE) == true
+        return directUrl?.startsWith(ServerSelectionStore.current) == true
     }
 
     private fun rememberLocalStreamSelection(option: StreamOption) {
@@ -1420,7 +1662,7 @@ class MainViewModel(
         val videoId = currentStreams.selectedVideoId
             ?: item.continueWatchingVideoId
             ?: item.id
-        authRepository.rememberLocalStreamSelection(item.type, item.id, videoId, option)
+        authRepository.rememberLocalStreamSelection(item.type, item.id, videoId, option, core.sourceId(option.core.stream))
     }
 
     fun closePlayer() {
@@ -1428,12 +1670,21 @@ class MainViewModel(
         playJob = null
         nextVideoJob?.cancel()
         nextVideoJob = null
+        playerEpisodesJob?.cancel()
+        playerEpisodesJob = null
         subtitleObserverJob?.cancel()
         subtitleObserverJob = null
         noSeedsPollJob?.cancel()
         noSeedsPollJob = null
+        playbackRepository.reportCurrentPosition()
+        playbackRepository.reportClosed()
         playbackRepository.release()
         playerOpen.value = false
+        if (isTvDetailsOpen && streams.value.forItem != null) {
+            streams.value = streams.value.copy(isOpen = true)
+            if (hasPlayedNextVideo) backToEpisodes()
+        }
+        hasPlayedNextVideo = false
         nextVideo.value = null
         showNextVideoPopup.value = false
         showNoSeedsBanner.value = false
@@ -1544,40 +1795,91 @@ class MainViewModel(
     }
 
     /** Plays [video] next: re-resolves its streams and auto-picks one, skipping the streams sheet. */
-    fun playNextVideo(video: com.stremio.core.types.resource.Video) {
+    fun playNextVideo(video: com.stremio.core.types.resource.Video) = playEpisode(episodeOption(video))
+
+    /** The episodes for the list in the player: not known yet when the player opened from Continue Watching. */
+    fun loadPlayerEpisodes() {
+        val current = streams.value
+        val item = current.forItem ?: return
+        if (!current.isSeries || current.episodes.isNotEmpty() || playerEpisodesJob?.isActive == true) return
+        playerEpisodesJob = viewModelScope.launch {
+            val videos = withTimeoutOrNull(EPISODES_TIMEOUT_MS) {
+                catalogRepository.getMetaDetailsFlow(
+                    type = item.type,
+                    id = item.id,
+                    videoId = current.selectedVideoId ?: item.continueWatchingVideoId,
+                    guessStreamPath = false,
+                ).map { catalogRepository.extractVideos(it) }.first { it.isNotEmpty() }
+            } ?: return@launch
+            if (streams.value.forItem?.id != item.id) return@launch
+            val episodes = videos.map(::episodeOption)
+            streams.value = streams.value.copy(
+                episodes = episodes,
+                seasons = episodes.map { it.season }.distinct().sorted(),
+                selectedSeason = streams.value.selectedSeason ?: defaultSeasonForVideos(videos),
+            )
+        }
+    }
+
+    /** Plays [episode] in the open player, with the source used before for it or the one that goes on. */
+    fun playEpisode(episode: EpisodeOption) {
         val item = streams.value.forItem ?: return
-        playbackRepository.reportNextVideo()
+        val isNext = nextVideo.value?.id == episode.videoId
         showNextVideoPopup.value = false
-        streams.value = streams.value.copy(
-            selectedVideoId = video.id,
-            selectedEpisodeLabel = episodeDisplayLabel(
-                season = video.seriesInfo?.season?.toInt(),
-                episode = video.seriesInfo?.episode?.toInt(),
-                title = video.title,
-            ),
-            releaseDateLabel = formatReleaseDate(video.released),
-        )
         nextVideoJob?.cancel()
         nextVideoJob = viewModelScope.launch {
             runCatching { startServerInternal() }
+            val current = lastPlayedOption
+            val currentVideoId = current?.core?.streamRequest?.path?.id
+            val remembered = authRepository.getLocalStreamSelection(item.type, item.id, episode.videoId)
+            val options = MutableStateFlow(emptyList<StreamOption>())
             val collector = launch {
-                catalogRepository.getMetaDetailsFlow(type = item.type, id = item.id, videoId = video.id, guessStreamPath = false)
+                catalogRepository.getMetaDetailsFlow(type = item.type, id = item.id, videoId = episode.videoId, guessStreamPath = false)
                     .collect { details ->
-                        val options = catalogRepository.extractStreams(details).mapIndexed { index, coreStream ->
-                            buildStreamOption(index, coreStream)
-                        }
-                        if (options.isNotEmpty()) {
-                            val preferred = lastPlayedOption?.let { last ->
-                                options.firstOrNull { it.addonTitle == last.addonTitle }
-                            }
-                            playStream(preferred ?: options.first())
-                            nextVideoJob?.cancel()
-                        }
+                        options.value = catalogRepository.extractStreams(details)
+                            .mapIndexed { index, coreStream -> buildStreamOption(index, coreStream) }
+                            // The first details may still be those of the episode being left.
+                            .filter { it.core.streamRequest.path.id != currentVideoId }
                     }
             }
-            withTimeoutOrNull(30_000) { collector.join() }
+            // The add-ons answer one by one: the source that goes on with this one is worth a wait.
+            val option = withTimeoutOrNull(NEXT_EPISODE_TIMEOUT_MS) {
+                withTimeoutOrNull(NEXT_EPISODE_SOURCE_WAIT_MS) {
+                    options.mapNotNull { nextEpisodeOption(it, remembered, current) }.first()
+                } ?: options.mapNotNull { found ->
+                    found.firstOrNull { it.addonTitle == current?.addonTitle } ?: found.firstOrNull()
+                }.first()
+            }
+            collector.cancel()
+            if (option == null) return@launch
+            // Only now: without a source the episode on the screen is still the one being watched.
+            hasPlayedNextVideo = true
+            if (isNext) playbackRepository.reportNextVideo()
+            streams.value = streams.value.copy(
+                selectedVideoId = episode.videoId,
+                selectedEpisodeLabel = episodeDisplayLabel(episode.season, episode.episode, episode.title),
+                releaseDateLabel = episode.releaseDate,
+                selectedSeason = episode.season,
+            )
+            playStream(option)
         }
     }
+
+    /** The source used before for that episode, or else the one that goes on with [current]. */
+    private fun nextEpisodeOption(
+        options: List<StreamOption>,
+        remembered: LocalStreamSelection?,
+        current: StreamOption?,
+    ): StreamOption? {
+        options.firstOrNull { remembered?.matches(it, core.sourceId(it.core.stream)) == true }?.let { return it }
+        return options.map(::episodeSource).indexContinuing(episodeSource(current ?: return null))?.let(options::get)
+    }
+
+    private fun episodeSource(option: StreamOption) = EpisodeSource(
+        sourceId = core.sourceId(option.core.stream),
+        bingeGroup = option.core.stream.behaviorHints.bingeGroup,
+        addonTitle = option.addonTitle,
+    )
 
     fun attachPlayerView(view: android.view.View) = playbackRepository.attachView(view)
 
@@ -1638,6 +1940,13 @@ class MainViewModel(
     }
 
     fun onAppBackgrounded() {
+        // A television may be turned off from here, without leaving the player.
+        if (playerOpen.value) {
+            val keepsPlaying = profileSettings.value?.playInBackground == true && !appContext.isTelevision()
+            playbackRepository.reportCurrentPosition()
+            // Whatever its value, this also writes the position to the library.
+            playbackRepository.reportPausedChanged(!keepsPlaying)
+        }
         viewModelScope.launch {
             stopServerIfIdle()
         }
@@ -1729,7 +2038,9 @@ class MainViewModel(
             delay(300)
             val collector = launch {
                 catalogRepository.search(trimmed)
-                    .map { board -> board to boardRepository.extractBoardShelves(board).filter { it.items.isNotEmpty() } }
+                    .map { board -> board to boardRepository.extractBoardShelves(board).filter {
+                        it.items.isNotEmpty() && !ServerAddons.isOfAnotherServer(it.seeAllRequest?.base)
+                    } }
                     .flowOn(Dispatchers.Default)
                     .collect { (board, shelves) ->
                         val toPreload = board.catalogs
@@ -1824,6 +2135,11 @@ class MainViewModel(
                                 it.category.equals("director", ignoreCase = true) || it.category.equals("directors", ignoreCase = true)
                             }.map { it.name }.take(4)
                             val trailer = meta.trailerStreams.firstOrNull()?.let { catalogRepository.directUrl(it) }
+                            val trailerYoutubeIds = meta.trailerStreams.mapNotNull {
+                                (it.source as? com.stremio.core.types.resource.Stream.Source.YouTube)?.value?.ytId
+                            }.distinct()
+                            val ratingInfo = details.ratingInfo?.content
+                            updateWatchedEpisodes(meta.id, meta.videos)
 
                             selectedDetails.value = MetaDetails(
                                 item = detailsItem,
@@ -1834,6 +2150,9 @@ class MainViewModel(
                                 runtime = meta.runtime,
                                 year = meta.releaseInfo ?: detailsItem.releaseInfo,
                                 trailer = trailer,
+                                trailerYoutubeIds = trailerYoutubeIds,
+                                inLibrary = meta.inLibrary,
+                                rating = (ratingInfo as? com.stremio.core.models.LoadableRatingInfo.Content.Ready)?.value?.status,
                                 isLoading = false,
                             )
                         }
@@ -1845,14 +2164,90 @@ class MainViewModel(
         }
     }
 
+    /** On a television the details and the streams are the same screen. */
+    /** On a television the player goes back to the details it was opened from. */
+    private var isTvDetailsOpen = false
+    private var hasPlayedNextVideo = false
+    private var playerEpisodesJob: Job? = null
+    private var resumeJob: Job? = null
+
+    fun openTvDetails(item: CatalogItem) {
+        isTvDetailsOpen = true
+        openDetails(item)
+        streamsJob?.cancel()
+        streamsJob = launchStreamsMenuJob(item)
+        localContinueWatchingStreamSelection(item)?.let { resumeLastStream(item, it) }
+    }
+
+    /** Continue Watching goes straight to the last source, with the details behind the player. */
+    private fun resumeLastStream(item: CatalogItem, selection: LocalStreamSelection) {
+        streams.value = streams.value.copy(isResuming = true)
+        resumeJob?.cancel()
+        resumeJob = viewModelScope.launch {
+            val option = withTimeoutOrNull(20_000) {
+                if (item.type == "series") {
+                    showEpisode(streams.mapNotNull { state ->
+                        state.episodes.firstOrNull { it.videoId == item.continueWatchingVideoId }
+                    }.first())
+                }
+                streams.mapNotNull { state ->
+                    state.streams.firstOrNull { selection.matches(it, core.sourceId(it.core.stream)) }
+                }.first()
+            }
+            resumeJob = null
+            if (option != null) playStream(option) else cancelResume()
+        }
+    }
+
+    private fun cancelResume() {
+        resumeJob?.cancel()
+        resumeJob = null
+        if (streams.value.isResuming) streams.value = streams.value.copy(isResuming = false)
+    }
+
+    fun closeTvDetails() {
+        isTvDetailsOpen = false
+        cancelResume()
+        playJob?.cancel()
+        closeStreams()
+        closeDetails()
+    }
+
+    fun loadMoreDiscover() = catalogRepository.loadDiscoverNextPage()
+
     fun closeDetails() {
         detailsJob?.cancel()
         detailsJob = null
         selectedDetails.value = null
     }
 
-    fun toggleLibrary(item: CatalogItem) {
-        val inLibrary = library.value.items.any { it.id == item.id && it.type == item.type }
+    private fun updateWatchedEpisodes(seriesId: String, videos: List<com.stremio.core.types.resource.Video>) {
+        val current = streams.value
+        if (current.forItem?.id != seriesId || current.episodes.isEmpty()) return
+        val watched = videos.filter { it.watched }.map { it.id }.toSet()
+        streams.value = current.copy(episodes = current.episodes.map { it.copy(watched = it.videoId in watched) })
+    }
+
+    /** Marks what the details show as watched or not: the chosen episode, or the whole film or series. */
+    fun toggleWatched() {
+        val videoId = streams.value.selectedVideoId
+        val isWatched = if (videoId != null) {
+            streams.value.episodes.any { it.videoId == videoId && it.watched }
+        } else {
+            selectedDetails.value?.item?.watched == true
+        }
+        catalogRepository.markAsWatched(videoId, !isWatched)
+    }
+
+    /** Rates what the details show. The same rating again takes it back. */
+    fun toggleRating(rating: stremio.core.types.Rating) {
+        catalogRepository.rate(rating.takeIf { it != selectedDetails.value?.rating })
+    }
+
+    fun toggleLibrary(
+        item: CatalogItem,
+        inLibrary: Boolean = library.value.items.any { it.id == item.id && it.type == item.type },
+    ) {
         if (inLibrary) {
             catalogRepository.removeFromLibrary(item.id)
             com.posthog.PostHog.capture(
@@ -1876,9 +2271,10 @@ class MainViewModel(
 
     private fun observeAddons() {
         viewModelScope.launch {
-            addonRepository.getAddonsFlow().collect { raw ->
-                addons.value = addonRepository.extractAddonsUiState(raw)
-            }
+            combine(addonRepository.getAddonsFlow(), serverSelection) { raw, server ->
+                val state = addonRepository.extractAddonsUiState(raw)
+                state.copy(items = state.items.filterNot { ServerAddons.isOfAnotherServer(it.transportUrl, server.selected) })
+            }.collect { addons.value = it }
         }
     }
 
@@ -1962,7 +2358,10 @@ class MainViewModel(
         return isUrl
     }
 
+    private var facebookLoginJob: kotlinx.coroutines.Job? = null
+
     fun login(email: String, password: String) {
+        facebookLoginJob?.cancel()
         authInFlight = true
         account.value = account.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
@@ -1973,13 +2372,32 @@ class MainViewModel(
         }
     }
 
-    fun loginWithFacebook(token: String) {
+    /** [state] identifies the login page already opened in the browser. */
+    fun loginWithFacebook(state: String) {
+        facebookLoginJob?.cancel()
+        account.value = account.value.copy(isLoading = true, error = null)
+        facebookLoginJob = viewModelScope.launch {
+            val credentials = com.stremio.mobile.auth.FacebookBrowserLogin.awaitCredentials(state)
+            if (credentials == null) {
+                setAccountError("Facebook login was not completed.")
+                return@launch
+            }
+            authInFlight = true
+            runCatching { authRepository.loginWithFacebook(credentials.email, credentials.loginToken) }.onFailure {
+                authInFlight = false
+                account.value = account.value.copy(isLoading = false, error = it.message ?: "Facebook login failed")
+            }
+        }
+    }
+
+    /** [authKey] comes from a login confirmed on another device. */
+    fun loginWithAuthKey(authKey: String) {
         authInFlight = true
         account.value = account.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
-            runCatching { authRepository.loginWithFacebook(token) }.onFailure {
+            runCatching { authRepository.loginWithToken(authKey) }.onFailure {
                 authInFlight = false
-                account.value = account.value.copy(isLoading = false, error = it.message ?: "Facebook login failed")
+                account.value = account.value.copy(isLoading = false, error = it.message ?: "Login failed")
             }
         }
     }
@@ -1998,10 +2416,12 @@ class MainViewModel(
     fun logout() {
         viewModelScope.launch { runCatching { authRepository.logout() } }
         authRepository.clearSavedSession()
+        accountProfilesRepository.forgetMasterKey()
+        mutableAccountProfiles.value = AccountProfilesUiState()
+        closeProfilePicker()
         account.value = AccountUiState()
         refreshLibrary()
         com.posthog.PostHog.reset()
-        com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setUserId("")
     }
 
     fun clearAccountError() {

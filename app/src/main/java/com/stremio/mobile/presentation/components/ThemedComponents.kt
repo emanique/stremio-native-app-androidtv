@@ -1,5 +1,8 @@
 package com.stremio.mobile.presentation.components
 
+import com.stremio.mobile.core.theme.overlayTint
+import com.stremio.mobile.core.theme.OnAccent
+import com.stremio.mobile.core.theme.TextPrimary
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ColumnScope
@@ -52,16 +55,16 @@ data class GlobalUiTheme(
 )
 
 data class GlassLegibility(
-    val foreground: Color = Color.White,
-    val mutedForeground: Color = Color.White.copy(alpha = 0.72f),
-    val surfaceTint: Color = Color.White,
+    val foreground: Color = TextPrimary,
+    val mutedForeground: Color = TextPrimary.copy(alpha = 0.72f),
+    val surfaceTint: Color = TextPrimary,
     val surfaceAlphaBoost: Float = 1f,
     val borderAlphaBoost: Float = 1f,
     val shadowAlphaBoost: Float = 1f,
     val scrimAlpha: Float = 0f,
 ) {
     companion object {
-        val Default = GlassLegibility()
+        val Default: GlassLegibility get() = GlassLegibility()
 
         fun brightBackground(): GlassLegibility = GlassLegibility(
             foreground = Color(0xFF11131A),
@@ -114,7 +117,7 @@ enum class ThemedSurfaceRole {
 
 val LocalGlobalUiTheme = compositionLocalOf { GlobalUiTheme() }
 val LocalGlobalBackdrop = compositionLocalOf<LayerBackdrop?> { null }
-val LocalGlassLegibility = compositionLocalOf { GlassLegibility.Default }
+val LocalGlassLegibility = compositionLocalOf<GlassLegibility?> { null }
 
 @Composable
 fun rememberGlobalHapticFeedback(): () -> Unit {
@@ -179,14 +182,14 @@ fun ThemedButton(
     backdrop: LayerBackdrop? = null,
     enabled: Boolean = true,
     containerColor: Color = AccentPurple,
-    contentColor: Color = Color.White,
+    contentColor: Color = if (containerColor == AccentPurple) OnAccent else TextPrimary,
     role: ThemedSurfaceRole = ThemedSurfaceRole.Dense,
     content: @Composable RowScope.() -> Unit,
 ) {
     val theme = LocalGlobalUiTheme.current
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current ?: GlassLegibility.Default else GlassLegibility.Default
     val resolvedBackdrop = backdrop ?: LocalGlobalBackdrop.current
-    val resolvedContentColor = if (theme.style == "modern" && contentColor == Color.White) {
+    val resolvedContentColor = if (theme.style == "modern" && (contentColor == OnAccent || contentColor == TextPrimary)) {
         legibility.foreground
     } else {
         contentColor
@@ -232,7 +235,7 @@ fun ThemedButton(
     } else {
         Button(
             onClick = combinedOnClick,
-            modifier = modifier,
+            modifier = modifier.tvFocusOutline(),
             enabled = enabled,
             colors = ButtonDefaults.buttonColors(
                 containerColor = containerColor,
@@ -253,12 +256,12 @@ fun ThemedButton(
     backdrop: LayerBackdrop? = null,
     enabled: Boolean = true,
     containerColor: Color = AccentPurple,
-    contentColor: Color = Color.White,
+    contentColor: Color = if (containerColor == AccentPurple) OnAccent else TextPrimary,
     role: ThemedSurfaceRole = ThemedSurfaceRole.Dense,
 ) {
     val theme = LocalGlobalUiTheme.current
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
-    val resolvedContentColor = if (theme.style == "modern" && contentColor == Color.White) {
+    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current ?: GlassLegibility.Default else GlassLegibility.Default
+    val resolvedContentColor = if (theme.style == "modern" && (contentColor == OnAccent || contentColor == TextPrimary)) {
         legibility.foreground
     } else {
         contentColor
@@ -284,7 +287,7 @@ fun ThemedTextButton(
     enabled: Boolean = true,
 ) {
     val theme = LocalGlobalUiTheme.current
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current ?: GlassLegibility.Default else GlassLegibility.Default
     val triggerHaptic = rememberGlobalHapticFeedback()
     val combinedOnClick = {
         triggerHaptic()
@@ -302,7 +305,7 @@ fun ThemedTextButton(
     } else {
         TextButton(
             onClick = combinedOnClick,
-            modifier = modifier,
+            modifier = modifier.tvFocusOutline(),
             enabled = enabled,
         ) {
             Text(text = text)
@@ -319,14 +322,14 @@ fun ThemedIconButton(
     enabled: Boolean = true,
     selected: Boolean = false,
     containerColor: Color? = null,
-    iconTint: Color = Color.White,
+    iconTint: Color = if (selected) OnAccent else TextPrimary,
     backdrop: LayerBackdrop? = null,
     role: ThemedSurfaceRole = ThemedSurfaceRole.Dense,
 ) {
     val theme = LocalGlobalUiTheme.current
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current ?: GlassLegibility.Default else GlassLegibility.Default
     val resolvedBackdrop = backdrop ?: LocalGlobalBackdrop.current
-    val resolvedIconTint = if (theme.style == "modern" && iconTint == Color.White) {
+    val resolvedIconTint = if (theme.style == "modern" && (iconTint == OnAccent || iconTint == TextPrimary)) {
         legibility.foreground
     } else {
         iconTint
@@ -440,7 +443,7 @@ fun ThemedDropdownMenu(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val theme = LocalGlobalUiTheme.current
-    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current else GlassLegibility.Default
+    val legibility = if (theme.adaptiveGlassContrast) LocalGlassLegibility.current ?: GlassLegibility.Default else GlassLegibility.Default
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -483,10 +486,10 @@ fun ThemedToggle(
             onCheckedChange = combinedOnCheckedChange,
             modifier = modifier,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                checkedThumbColor = OnAccent,
                 checkedTrackColor = AccentPurple,
                 uncheckedThumbColor = com.stremio.mobile.core.theme.MutedText,
-                uncheckedTrackColor = androidx.compose.ui.graphics.Color(0x33FFFFFF)
+                uncheckedTrackColor = overlayTint(0.2f)
             )
         )
     }
@@ -540,7 +543,7 @@ fun ThemedSlider(
             },
             onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
-            modifier = modifier,
+            modifier = modifier.tvSliderKeys(),
             colors = SliderDefaults.colors(
                 thumbColor = AccentPurple,
                 activeTrackColor = AccentPurple

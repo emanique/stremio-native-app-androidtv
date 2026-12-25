@@ -1,5 +1,18 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.core.isTelevision
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import com.stremio.mobile.presentation.components.requestTvFocus
+import com.stremio.mobile.presentation.components.LocalTvPlayRequester
+import com.stremio.mobile.presentation.components.LocalIsTv
 import android.os.Build
 import android.app.Activity
 import android.content.ClipData
@@ -23,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -68,8 +82,9 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.stremio.mobile.core.theme.AccentPurple
 import com.stremio.mobile.core.theme.AccentGreen
-import com.stremio.mobile.core.theme.GlassSurface
-import com.stremio.mobile.core.theme.MutedText
+import com.stremio.mobile.core.theme.DarkGlassSurface
+import com.stremio.mobile.core.theme.DarkMutedText
+import com.stremio.mobile.data.model.EpisodeOption
 import com.stremio.mobile.data.model.LIQUID_GLASS_RECOMMENDED_GLOBAL_ALPHA
 import com.stremio.mobile.data.model.LiquidGlassTuning
 import com.stremio.mobile.player.LanguageCatalog
@@ -81,8 +96,10 @@ import com.stremio.mobile.presentation.screens.player.ClassicPlayerControls
 import com.stremio.mobile.presentation.screens.player.ModernPlayerControls
 import com.stremio.mobile.presentation.screens.player.PlayerControlsActions
 import com.stremio.mobile.presentation.screens.player.PlayerControlsState
+import com.stremio.mobile.presentation.screens.player.PlayerEpisodes
 import com.stremio.mobile.presentation.screens.player.PlayerGestureOverlays
 import com.stremio.mobile.presentation.screens.player.playerGestures
+import com.stremio.mobile.presentation.viewmodel.NEXT_EPISODE_TIMEOUT_MS
 import com.stremio.mobile.presentation.screens.player.rememberPlayerGestureState
 import com.stremio.mobile.presentation.components.LocalGlassAlpha
 import com.stremio.mobile.presentation.components.LocalGlobalUiTheme
@@ -113,6 +130,11 @@ fun PlayerScreen(
     showNextVideoPopup: Boolean = false,
     onDismissNextVideoPopup: () -> Unit = {},
     onPlayNext: () -> Unit = {},
+    isSeries: Boolean = false,
+    episodes: List<EpisodeOption> = emptyList(),
+    currentVideoId: String? = null,
+    onLoadEpisodes: () -> Unit = {},
+    onPlayEpisode: (EpisodeOption) -> Unit = {},
     onTick: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onSeekReported: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onPausedChanged: (Boolean) -> Unit = {},
@@ -129,8 +151,6 @@ fun PlayerScreen(
     liquidGlassTuning: LiquidGlassTuning = LiquidGlassTuning(),
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onBack)
-
     val runtimeStateHolder = player?.runtimeState?.collectAsState()
         ?: remember { mutableStateOf(PlayerRuntimeState()) }
     val runtimeState = runtimeStateHolder.value
@@ -180,6 +200,31 @@ fun PlayerScreen(
     var resizeMode by remember { mutableStateOf(PlayerResizeMode.FIT) }
     var showControls by remember { mutableStateOf(true) }
     var lastActivityTime by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    // Remote control of a television
+    val isTv = LocalIsTv.current
+    val tvRootFocus = remember { FocusRequester() }
+    val tvPlayFocus = remember { FocusRequester() }
+    val tvPanelFocus = remember { FocusRequester() }
+    val isTvPanelOpen = playbackError != null || showNoSeedsBanner || (showNextVideoPopup && nextVideo != null)
+
+    BackHandler {
+        when {
+            isTv && showNextVideoPopup && nextVideo != null -> onDismissNextVideoPopup()
+            isTv && showControls && isPlaying && playbackError == null -> showControls = false
+            else -> onBack()
+        }
+    }
+    LaunchedEffect(isTv, showControls, isTvPanelOpen, player, activeUri) {
+        if (isTv) {
+            val target = when {
+                isTvPanelOpen -> tvPanelFocus
+                showControls -> tvPlayFocus
+                else -> null
+            }
+            requestTvFocus(target, tvRootFocus)
+        }
+    }
     val coroutineScope = rememberCoroutineScope()
     var singleTapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // Timestamp of the last gesture-driven (silent) seek. Used to ignore the pause→buffer→resume
@@ -230,6 +275,7 @@ fun PlayerScreen(
     // Dialogs / Track selectors
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
+    var showEpisodes by remember { mutableStateOf(false) }
     var audioDefaultApplied by remember(activeUri, player) { mutableStateOf(false) }
     var subtitleDefaultApplied by remember(activeUri, player) { mutableStateOf(false) }
 
@@ -283,6 +329,7 @@ fun PlayerScreen(
         gestureState.reset()
         showAudioDialog = false
         showSubtitleDialog = false
+        showEpisodes = false
         showStatsPanel = false
         torrentStats = null
     }
@@ -367,7 +414,8 @@ fun PlayerScreen(
     DisposableEffect(lifecycleOwner, player, profileSettings?.playInBackground) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                val playBg = profileSettings?.playInBackground ?: false
+                // A television turned off would play the rest of the film with nobody watching.
+                val playBg = profileSettings?.playInBackground == true && !context.isTelevision()
                 if (!playBg) {
                     player?.pause()
                 }
@@ -395,7 +443,7 @@ fun PlayerScreen(
     // Inactivity Auto-Hide Timer
     LaunchedEffect(showControls, isPlaying, lastActivityTime) {
         if (showControls && isPlaying) {
-            delay(3000)
+            delay(if (isTv) 5000 else 3000)
             if (System.currentTimeMillis() - lastActivityTime >= 3000) {
                 showControls = false
             }
@@ -520,6 +568,22 @@ fun PlayerScreen(
     val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
     val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
     val volumeFraction = if (maxVolume > 0) currentVolume.toFloat() / maxVolume else 0f
+    // The current episode goes on until the source of the next one is found.
+    var nextEpisodeAsked by remember(activeUri, player) { mutableStateOf(false) }
+    val playNextEpisode = {
+        if (nextVideo != null && !nextEpisodeAsked) {
+            nextEpisodeAsked = true
+            onPlayNext()
+        }
+    }
+    LaunchedEffect(nextEpisodeAsked) {
+        if (nextEpisodeAsked) {
+            delay(NEXT_EPISODE_TIMEOUT_MS + 2_000)
+            nextEpisodeAsked = false
+            Toast.makeText(context, "No source found for that episode.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     val speedOptions = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     val controlsState = PlayerControlsState(
         isPlaying = isPlaying,
@@ -537,6 +601,9 @@ fun PlayerScreen(
         canSelectAudio = runtimeState.audioTracks.isNotEmpty(),
         isMuted = isMuted,
         volumeFraction = volumeFraction,
+        hasNextEpisode = nextVideo != null,
+        isNextEpisodeLoading = nextEpisodeAsked,
+        hasEpisodes = isSeries,
     )
     val controlsActions = PlayerControlsActions(
         onBack = onBack,
@@ -600,6 +667,15 @@ fun PlayerScreen(
             showStatsPanel = !showStatsPanel
             resetActivityTimer()
         },
+        onNextEpisode = {
+            playNextEpisode()
+            resetActivityTimer()
+        },
+        onShowEpisodes = {
+            onLoadEpisodes()
+            showEpisodes = true
+            resetActivityTimer()
+        },
     )
 
     val globalTheme = remember(
@@ -622,15 +698,60 @@ fun PlayerScreen(
         )
     }
 
+    // With the controls hidden the arrows seek and the centre key pauses; with them on screen the
+    // keys move between the buttons.
+    fun onTvKey(key: Key): Boolean {
+        when (key) {
+            Key.MediaPlayPause -> controlsActions.onPlayPause()
+            Key.MediaPlay -> if (!isPlaying) controlsActions.onPlayPause()
+            Key.MediaPause -> if (isPlaying) controlsActions.onPlayPause()
+            Key.MediaFastForward -> controlsActions.onSkipForward()
+            Key.MediaRewind -> controlsActions.onSkipBack()
+            Key.MediaNext -> controlsActions.onNextEpisode()
+            else -> {
+                if (showControls || isTvPanelOpen) {
+                    lastActivityTime = System.currentTimeMillis()
+                    return false
+                }
+                val seekDuration = profileSettings?.seekTimeDuration ?: 10000L
+                when (key) {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> controlsActions.onPlayPause()
+                    Key.DirectionLeft -> {
+                        seekToSilently((positionMs - seekDuration).coerceAtLeast(0))
+                        gestureState.showLeftSeekIndicator = true
+                    }
+                    Key.DirectionRight -> {
+                        seekToSilently((positionMs + seekDuration).coerceAtMost(durationMs))
+                        gestureState.showRightSeekIndicator = true
+                    }
+                    Key.DirectionUp, Key.DirectionDown -> resetActivityTimer()
+                    else -> return false
+                }
+            }
+        }
+        return true
+    }
+
     CompositionLocalProvider(
         LocalGlobalUiTheme provides globalTheme,
         LocalGlassAlpha provides globalGlassAlpha,
-        LocalGlobalBackdrop provides controlsBackdrop
+        LocalGlobalBackdrop provides controlsBackdrop,
+        LocalTvPlayRequester provides tvPlayFocus.takeIf { isTv },
     ) {
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(Color.Black)
+                .then(
+                    if (isTv) {
+                        Modifier
+                            .onPreviewKeyEvent { it.type == KeyEventType.KeyDown && onTvKey(it.key) }
+                            .focusRequester(tvRootFocus)
+                            .focusable()
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             // Backend-provided player view.
             key(player, activeUri) {
@@ -740,7 +861,10 @@ fun PlayerScreen(
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 13.sp,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.focusRequester(tvPanelFocus).focusGroup(),
+                    ) {
                         ThemedButton(text = "Back", onClick = onBack)
                         ThemedButton(
                             text = "Retry",
@@ -848,7 +972,7 @@ fun PlayerScreen(
         }
 
         // Buffer Loading Overlay
-        if (isBuffering) {
+        if (isBuffering || nextEpisodeAsked) {
             CircularProgressIndicator(
                 color = AccentPurple,
                 modifier = Modifier
@@ -891,6 +1015,8 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 80.dp)
+                    .focusRequester(tvPanelFocus)
+                    .focusGroup()
             ) {
                 NoSeedsBanner(
                     reason = noSeedsReason ?: "No seeds found for this stream.",
@@ -905,16 +1031,33 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 20.dp, bottom = 90.dp)
+                    .focusRequester(tvPanelFocus)
+                    .focusGroup()
             ) {
                 NextEpisodePopup(
                     video = nextVideo,
-                    onPlayNext = onPlayNext,
+                    onPlayNext = playNextEpisode,
                     onDismiss = onDismissNextVideoPopup,
                 )
             }
         }
     }
 }
+
+    if (showEpisodes) {
+        PlayerEpisodes(
+            episodes = episodes,
+            currentVideoId = currentVideoId,
+            onSelect = { episode ->
+                showEpisodes = false
+                if (episode.videoId != currentVideoId && !nextEpisodeAsked) {
+                    nextEpisodeAsked = true
+                    onPlayEpisode(episode)
+                }
+            },
+            onDismiss = { showEpisodes = false },
+        )
+    }
 
     // Audio Tracks Dialogue
     if (showAudioDialog) {
@@ -1046,7 +1189,7 @@ fun NextEpisodePopup(
             val seriesInfo = video.seriesInfo
             Text(
                 text = if (seriesInfo != null) "Next: S${seriesInfo.season}E${seriesInfo.episode}" else "Next Episode",
-                color = MutedText,
+                color = DarkMutedText,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -1060,12 +1203,14 @@ fun NextEpisodePopup(
             )
         }
         ThemedIconButton(
+            iconTint = Color.White,
             imageVector = Icons.Outlined.Close,
             contentDescription = "Dismiss",
             onClick = onDismiss,
             modifier = Modifier.size(36.dp),
         )
         ThemedIconButton(
+            iconTint = Color.White,
             imageVector = Icons.Filled.PlayArrow,
             contentDescription = "Play next episode",
             onClick = onPlayNext,
@@ -1277,7 +1422,7 @@ fun WebSubtitlesDialog(
                                 item {
                                     Text(
                                         text = "Disabled",
-                                        color = MutedText,
+                                        color = DarkMutedText,
                                         fontSize = 13.sp,
                                         modifier = Modifier.padding(12.dp)
                                     )
@@ -1392,7 +1537,7 @@ private fun TrackInfoRow(
             )
             Text(
                 text = subtitle,
-                color = MutedText,
+                color = DarkMutedText,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1445,7 +1590,7 @@ private fun SubtitleVariantRow(
             )
             Text(
                 text = subtitleOriginLabel(track),
-                color = MutedText,
+                color = DarkMutedText,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1456,12 +1601,14 @@ private fun SubtitleVariantRow(
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!downloadUrl.isNullOrBlank()) {
                     ThemedIconButton(
+                        iconTint = Color.White,
                         imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                         contentDescription = "Open subtitle URL",
                         onClick = { onOpenUrl(downloadUrl) },
                         modifier = Modifier.size(32.dp)
                     )
                     ThemedIconButton(
+                        iconTint = Color.White,
                         imageVector = Icons.Outlined.ContentCopy,
                         contentDescription = "Copy subtitle URL",
                         onClick = { onCopyUrl(downloadUrl) },
@@ -1470,6 +1617,7 @@ private fun SubtitleVariantRow(
                 }
                 if (!track.addonSubtitleId.isNullOrBlank()) {
                     ThemedIconButton(
+                        iconTint = Color.White,
                         imageVector = Icons.Outlined.Badge,
                         contentDescription = "Copy subtitle ID",
                         onClick = { onCopyId(track.addonSubtitleId) },
@@ -1494,7 +1642,7 @@ private fun SubtitleVariantRow(
 
 private fun subtitleLanguageCode(track: PlayerTrackOption): String? {
     if (track.local) return LanguageCatalog.LOCAL_SUBTITLES_LANGUAGE
-    return track.languageCode ?: LanguageCatalog.toCode(track.language) ?: "und"
+    return track.languageCode ?: LanguageCatalog.toCode(track.language) ?: track.language ?: "und"
 }
 
 private fun subtitleOriginPriority(track: PlayerTrackOption): Int = when {
@@ -1641,7 +1789,7 @@ private fun formatSpeed(bytesPerSec: Double): String {
 // Network fetch stats helper
 private fun fetchEngineStats(infoHash: String): String? {
     return try {
-        val url = URL("http://127.0.0.1:11470/$infoHash/stats.json")
+        val url = URL("${com.stremio.mobile.server.ServerSelectionStore.current}/$infoHash/stats.json")
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "GET"
         conn.connectTimeout = 1500
@@ -1842,6 +1990,7 @@ fun Stepper(
                 .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
             ThemedIconButton(
+                iconTint = Color.White,
                 imageVector = Icons.Outlined.Remove,
                 contentDescription = "Decrease",
                 onClick = {
@@ -1864,6 +2013,7 @@ fun Stepper(
             )
 
             ThemedIconButton(
+                iconTint = Color.White,
                 imageVector = Icons.Outlined.Add,
                 contentDescription = "Increase",
                 onClick = {
@@ -1885,6 +2035,6 @@ private fun themedSurfaceColor(): Color {
     return if (theme.style == "modern") {
         Color.White.copy(alpha = (theme.glassAlpha * 0.42f + 0.10f).coerceIn(0.10f, 0.36f))
     } else {
-        GlassSurface
+        DarkGlassSurface
     }
 }

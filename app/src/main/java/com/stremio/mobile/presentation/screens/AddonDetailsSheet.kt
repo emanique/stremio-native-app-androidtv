@@ -1,5 +1,8 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.core.theme.DialogSurface
+import com.stremio.mobile.core.theme.overlayTint
+import com.stremio.mobile.core.theme.TextPrimary
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -60,7 +63,7 @@ fun AddonDetailsSheet(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-            .background(Color(0xF2141422))
+            .background(DialogSurface)
             .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -72,7 +75,7 @@ fun AddonDetailsSheet(
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                 contentDescription = "Back",
-                tint = Color.White,
+                tint = TextPrimary,
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
@@ -82,7 +85,7 @@ fun AddonDetailsSheet(
             )
             Text(
                 text = "Addon Details",
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
             )
@@ -126,7 +129,7 @@ fun AddonDetailsSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = addon.name,
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -142,7 +145,7 @@ fun AddonDetailsSheet(
 
                 Text(
                     text = addon.description ?: "No description available.",
-                    color = Color(0xFFE4E0EE),
+                    color = TextPrimary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                     maxLines = 6,
@@ -173,7 +176,7 @@ fun AddonDetailsSheet(
                                 val url = addon.transportUrl.replace("manifest.json", "configure")
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             },
-                            containerColor = Color(0x26FFFFFF),
+                            containerColor = overlayTint(0.15f),
                         )
                     }
                     if (addon.installed) {

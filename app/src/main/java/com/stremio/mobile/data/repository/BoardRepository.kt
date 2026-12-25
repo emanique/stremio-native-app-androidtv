@@ -29,19 +29,7 @@ class BoardRepository(private val core: StremioCore) {
             catalog.pages.map { page ->
                 val items = when (val content = page.content) {
                     is com.stremio.core.models.LoadablePage.Content.Ready -> {
-                        content.value.metaItems.map { item ->
-                            CatalogItem(
-                                id = item.id,
-                                type = item.type,
-                                name = item.name,
-                                poster = item.poster,
-                                background = item.background,
-                                releaseInfo = item.releaseInfo,
-                                imdbRating = null,
-                                inCinema = item.inCinema,
-                                watched = item.watched
-                            )
-                        }
+                        content.value.metaItems.map { it.toCatalogItem() }
                     }
                     else -> emptyList()
                 }

@@ -1,5 +1,12 @@
 package com.stremio.mobile.presentation.screens
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.remember
+import com.stremio.mobile.presentation.components.tvTextFieldKeys
+import com.stremio.mobile.presentation.components.LocalIsTv
+import com.stremio.mobile.core.theme.overlayTint
+import com.stremio.mobile.core.theme.TextPrimary
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -86,12 +93,13 @@ fun AddonsHeaderAndControls(
 ) {
     var urlInput by rememberSaveable { mutableStateOf("") }
     var urlError by rememberSaveable { mutableStateOf(false) }
+    val urlFocus = remember { FocusRequester() }
 
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        SettingsHeader(title = "Addons", onBack = onBack)
+        SettingsHeader(title = "Addons", onBack = onBack, focusBelow = urlFocus)
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -102,7 +110,7 @@ fun AddonsHeaderAndControls(
                 OutlinedTextField(
                     value = urlInput,
                     onValueChange = { urlInput = it; urlError = false },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.focusRequester(urlFocus).tvTextFieldKeys().weight(1f),
                     placeholder = {
                         Text(
                             text = "Paste addon manifest URL...",
@@ -117,11 +125,11 @@ fun AddonsHeaderAndControls(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = GlassSurface,
                         unfocusedContainerColor = GlassSurface,
-                        focusedBorderColor = Color(0x33FFFFFF),
-                        unfocusedBorderColor = Color(0x19FFFFFF),
+                        focusedBorderColor = if (LocalIsTv.current) TextPrimary else overlayTint(0.2f),
+                        unfocusedBorderColor = overlayTint(0.1f),
                         cursorColor = AccentPurple,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
                     ),
                 )
                 ThemedButton(

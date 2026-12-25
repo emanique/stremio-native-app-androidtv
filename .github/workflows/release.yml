@@ -1,0 +1,88 @@
+name: Release
+
+# A tag like v1.3.0 builds the streaming server and the app, and publishes the signed APKs.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  server:
+    name: Streaming server ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        abi: [armeabi-v7a, arm64-v8a, x86, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/vcpkg
+            ~/.cargo/registry
+            stream-server/target
+          key: server-${{ matrix.abi }}-${{ hashFiles('stream-server/Cargo.lock', 'stream-server/vcpkg.json', 'stream-server/vcpkg-overlays/**') }}
+          restore-keys: server-${{ matrix.abi }}-
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build nasm autoconf automake libtool pkg-config
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.13846066" > /dev/null
+          cargo install cargo-ndk --locked
+          git clone https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout 84bab45d415d22042bd0b9081aea57f362da3f35
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Build
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          .github/scripts/build-stream-server.sh ${{ matrix.abi }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.abi }}
+          path: app/src/main/jniLibs/${{ matrix.abi }}/libstream_server.so
+          if-no-files-found: error
+
+  release:
+    name: Signed APKs
+    runs-on: ubuntu-24.04
+    needs: server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-*
+          path: server
+      - name: Put the server in the app
+        run: |
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            cp "server/server-$abi/libstream_server.so" "app/src/main/jniLibs/$abi/"
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::The signing secrets are missing (see README, Releases)"; exit 1; }
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
+          version="${GITHUB_REF_NAME#v}"
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-configuration-cache \
+            -PVERSION_NAME="$version" -PVERSION_CODE="$((GITHUB_RUN_NUMBER + 100))"
+          rm -f "$ANDROID_KEYSTORE_FILE"
+          python3 .github/scripts/collect-apks.py --metadata app/build/outputs/apk/release/output-metadata.json \
+            --apk-dir app/build/outputs/apk/release --output-dir dist --version-name "$version" --build-type release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes dist/*

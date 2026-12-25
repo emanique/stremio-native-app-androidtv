@@ -1,5 +1,6 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.core.theme.TextPrimary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,12 +26,17 @@ import com.stremio.mobile.core.theme.GlassSurface
 import com.stremio.mobile.core.theme.MutedText
 import com.stremio.mobile.presentation.components.ThemedButton
 import com.stremio.mobile.presentation.components.ThemedCard
+import com.stremio.mobile.server.ServerSelection
 import com.stremio.mobile.server.StreamingServerState
 import com.stremio.mobile.server.formatServerErrorMessage
 
 @Composable
 fun StreamingSettingsScreen(
     serverState: StreamingServerState,
+    serverSelection: ServerSelection,
+    onUseServer: (String) -> Unit,
+    onAddServer: (String) -> Boolean,
+    onRemoveServer: (String) -> Unit,
     serverSettings: com.stremio.core.models.StreamingServer.Settings?,
     isSeedingEnabled: Boolean,
     minSeedsThreshold: Int,
@@ -65,7 +71,7 @@ fun StreamingSettingsScreen(
             ) {
                 Text(
                     text = "Server Status",
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -95,7 +101,7 @@ fun StreamingSettingsScreen(
                     }
                     Text(
                         text = "Status: $statusText",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 14.sp,
                     )
                 }
@@ -110,7 +116,23 @@ fun StreamingSettingsScreen(
             }
         }
 
-        if (serverSettings != null) {
+        ServerSelectionCard(
+            selection = serverSelection,
+            onUse = onUseServer,
+            onAdd = onAddServer,
+            onRemove = onRemoveServer,
+        )
+
+        if (!serverSelection.isLocal) {
+            Text(
+                text = "The options of a remote server are kept on that server: Settings, Server Config.",
+                color = MutedText,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+
+        if (serverSettings != null && serverSelection.isLocal) {
             Text(
                 text = "SERVER OPTIONS",
                 color = MutedText,

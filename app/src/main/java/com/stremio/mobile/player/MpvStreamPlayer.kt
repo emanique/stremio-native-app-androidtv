@@ -6,6 +6,7 @@ import android.view.SurfaceHolder
 import android.view.View
 import `is`.xyz.mpv.BaseMPVView
 import `is`.xyz.mpv.MPVLib
+import com.stremio.mobile.server.ServerStreamUrls
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +105,26 @@ class MpvStreamPlayer(
                 delay(500)
             }
         }
+        LiveSubtitlePoller(
+            scope = scope,
+            runtimeState = { mutableRuntimeState.value },
+            onUpdate = { url, vtt -> replaceLiveSubtitle(url, vtt) },
+        ).start()
+    }
+
+    /** mpv reads a subtitle once, so the new version is added under the same name and the old one removed. */
+    private fun replaceLiveSubtitle(url: String, vtt: String) {
+        val subtitle = currentSubtitles.firstOrNull { it.url == url } ?: return
+        val previousId = runCatching { MPVLib.getPropertyInt("sid") }.getOrNull() ?: return
+        val file = File(appContext.cacheDir, "live-subtitle.vtt")
+        file.writeText(vtt)
+        MPVLib.command(arrayOf("sub-add", file.absolutePath, "select", externalLabel(subtitle), subtitle.lang))
+        MPVLib.command(arrayOf("sub-remove", previousId.toString()))
+    }
+
+    private fun externalLabel(subtitle: ExternalSubtitle): String {
+        val baseLabel = subtitle.label ?: subtitle.lang
+        return if (subtitle.source != null) "$baseLabel (${subtitle.source})" else baseLabel
     }
 
     override fun createView(context: Context): View {
@@ -139,6 +160,7 @@ class MpvStreamPlayer(
         subtitles: List<ExternalSubtitle>,
         preferredSubtitleLang: String?,
         settings: com.stremio.core.types.profile.Profile.Settings?,
+        convertedUri: Uri?,
     ) {
         currentUri = uri
         currentStartPositionMs = startPositionMs
@@ -262,16 +284,14 @@ class MpvStreamPlayer(
         if (!initialized) return
         currentSubtitles.forEach { subtitle ->
             if (!addedSubtitleIds.add(subtitle.id)) return@forEach
-            val baseLabel = subtitle.label ?: subtitle.lang
-            val label = if (subtitle.source != null) "$baseLabel (${subtitle.source})" else baseLabel
             val select = currentPreferredSubtitleLang != null &&
                 LanguageCatalog.matches(subtitle.lang, currentPreferredSubtitleLang)
             MPVLib.command(
                 arrayOf(
                     "sub-add",
-                    subtitle.url,
+                    ServerStreamUrls.subtitle(subtitle.url),
                     if (select || subtitle.local) "select" else "auto",
-                    label,
+                    externalLabel(subtitle),
                     subtitle.lang,
                 )
             )
@@ -345,6 +365,8 @@ class MpvStreamPlayer(
     private fun enrichSubtitleTrack(track: PlayerTrackOption): PlayerTrackOption {
         if (track.embedded) return track
         val external = currentSubtitles.firstOrNull { subtitle ->
+            subtitle.lang.equals(track.language, ignoreCase = true) && track.label.startsWith(externalLabel(subtitle))
+        } ?: currentSubtitles.firstOrNull { subtitle ->
             LanguageCatalog.matches(subtitle.lang, track.language) &&
                 (subtitle.label == null || track.label.contains(subtitle.label, ignoreCase = true))
         } ?: currentSubtitles.firstOrNull { subtitle ->

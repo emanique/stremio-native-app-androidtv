@@ -2,6 +2,7 @@ package com.stremio.mobile.core
 
 import android.content.Context
 import timber.log.Timber
+import com.stremio.mobile.server.ServerSelectionStore
 import com.stremio.core.Core
 import com.stremio.core.Field
 import com.stremio.core.models.Ctx
@@ -12,6 +13,7 @@ import com.stremio.core.models.MetaDetails
 import com.stremio.core.models.Player
 import com.stremio.core.models.CatalogsWithExtra
 import com.stremio.core.models.CatalogWithFilters
+import com.stremio.mobile.server.ServerAddons
 import com.stremio.core.models.ContinueWatchingPreview
 import com.stremio.core.models.LoadablePage
 import com.stremio.core.models.LibraryWithFilters
@@ -21,6 +23,7 @@ import com.stremio.core.runtime.RuntimeEvent
 import com.stremio.core.runtime.msg.Action
 import com.stremio.core.runtime.msg.ActionCtx
 import com.stremio.core.runtime.msg.ActionLoad
+import com.stremio.core.runtime.msg.ActionMetaDetails
 import com.stremio.core.runtime.msg.ActionPlayer
 import com.stremio.core.types.addon.ExtraValue
 import com.stremio.core.types.addon.ResourcePath
@@ -96,13 +99,9 @@ class StremioCore(context: Context) {
         authenticate(AuthRequest(AuthRequest.Type.LoginWithToken(AuthRequest.LoginWithToken(token))))
     }
 
-    fun loginWithFacebook(token: String) {
-        authenticate(AuthRequest(AuthRequest.Type.Facebook(AuthRequest.Facebook(token))))
-    }
-
-    fun login(email: String, password: String) {
+    fun login(email: String, password: String, facebook: Boolean = false) {
         authenticate(
-            AuthRequest(AuthRequest.Type.Login(AuthRequest.Login(email = email, password = password, facebook = false))),
+            AuthRequest(AuthRequest.Type.Login(AuthRequest.Login(email = email, password = password, facebook = facebook))),
         )
     }
 
@@ -153,6 +152,13 @@ class StremioCore(context: Context) {
 
     fun updateSettings(settings: com.stremio.core.types.profile.Profile.Settings) {
         dispatch(Action(Action.Type.Ctx(ActionCtx(ActionCtx.Args.UpdateSettings(settings)))), Field.CTX)
+    }
+
+    fun reloadStreamingServer() {
+        dispatch(
+            Action(Action.Type.StreamingServer(com.stremio.core.runtime.msg.ActionStreamingServer(com.stremio.core.runtime.msg.ActionStreamingServer.Args.Reload(pbandk.wkt.Empty())))),
+            Field.STREAMING_SERVER,
+        )
     }
 
     fun updateStreamingServerSettings(settings: com.stremio.core.models.StreamingServer.Settings) {
@@ -227,6 +233,11 @@ class StremioCore(context: Context) {
     fun loadDiscover(request: ResourceRequest) {
         val selected = CatalogWithFilters.Selected(request = request)
         dispatchLoad(ActionLoad.Args.CatalogWithFilters(selected), Field.DISCOVER)
+    }
+
+    fun loadDiscoverNextPage() {
+        val args = com.stremio.core.runtime.msg.ActionCatalogWithFilters.Args.LoadNextPage(pbandk.wkt.Empty())
+        dispatch(Action(Action.Type.CatalogWithFilters(com.stremio.core.runtime.msg.ActionCatalogWithFilters(args))), Field.DISCOVER)
     }
 
     // endregion
@@ -403,6 +414,23 @@ class StremioCore(context: Context) {
 
     fun getMetaDetails(): MetaDetails = Core.getState(Field.META_DETAILS)
 
+    /** Marks the loaded film or series, or only its episode [videoId], as watched or not. */
+    fun markAsWatched(videoId: String?, isWatched: Boolean) {
+        val args = if (videoId == null) {
+            ActionMetaDetails.Args.MarkAsWatched(isWatched)
+        } else {
+            val video = extractVideos(getMetaDetails()).firstOrNull { it.id == videoId } ?: return
+            ActionMetaDetails.Args.MarkVideoAsWatched(ActionMetaDetails.VideoState(video, isWatched))
+        }
+        dispatch(Action(Action.Type.MetaDetails(ActionMetaDetails(args))), Field.META_DETAILS)
+    }
+
+    /** Rates the loaded film or series, or takes the rating back when [rating] is null. */
+    fun rate(rating: stremio.core.types.Rating?) {
+        val args = ActionMetaDetails.Args.Rate(ActionMetaDetails.RateArgs(rating))
+        dispatch(Action(Action.Type.MetaDetails(ActionMetaDetails(args))), Field.META_DETAILS)
+    }
+
     /** The episodes/videos of the loaded meta item, once it is ready (empty otherwise). */
     fun extractVideos(details: MetaDetails): List<Video> {
         val content = details.metaItem?.content
@@ -412,7 +440,7 @@ class StremioCore(context: Context) {
     /** Flattens every addon's ready streams into [CoreStream]s, tagging each with its origin. */
     fun extractStreams(details: MetaDetails): List<CoreStream> {
         val metaRequest = details.metaItem?.request
-        return details.streams.flatMap { loadable: LoadableStreams ->
+        return details.streams.filterNot { ServerAddons.isOfAnotherServer(it.request.base) }.flatMap { loadable: LoadableStreams ->
             val content = loadable.content
             if (content is LoadableStreams.Content.Ready) {
                 content.value.streams.map { stream ->
@@ -443,7 +471,8 @@ class StremioCore(context: Context) {
             stream = option.stream,
             streamRequest = option.streamRequest,
             metaRequest = option.metaRequest,
-            subtitlesPath = null,
+            // Without this path the core never asks the add-ons for subtitles.
+            subtitlesPath = option.streamRequest.path.copy(resource = "subtitles", extra = emptyList()),
         )
         return newStateFlow(Field.PLAYER)
             .map { directUrl(getPlayer().stream) }
@@ -469,6 +498,12 @@ class StremioCore(context: Context) {
 
     fun playerStreamStateChanged(streamState: Player.StreamState) {
         dispatch(Action(Action.Type.Player(ActionPlayer(ActionPlayer.Args.StreamStateChanged(streamState)))), Field.PLAYER)
+    }
+
+    /** The core only asks the add-ons for subtitles once it knows something about the video file. */
+    fun playerVideoParamsChanged(filename: String) {
+        val params = Player.VideoParams(filename = filename)
+        dispatch(Action(Action.Type.Player(ActionPlayer(ActionPlayer.Args.VideoParamsChanged(params)))), Field.PLAYER)
     }
 
     fun setPlayerAudioTrack(id: String, language: String?) {
@@ -521,6 +556,11 @@ class StremioCore(context: Context) {
         dispatch(Action(Action.Type.Player(ActionPlayer(ActionPlayer.Args.SeekAction(state)))), Field.PLAYER)
     }
 
+    /** Leaves the player. The core only writes the watch position to the library now and then until this. */
+    fun unloadPlayer() {
+        dispatch(Action(Action.Type.Unload(Action.ActionUnload())), Field.PLAYER)
+    }
+
     fun playerPausedChanged(paused: Boolean) {
         dispatch(Action(Action.Type.Player(ActionPlayer(ActionPlayer.Args.PausedChanged(paused)))), Field.PLAYER)
     }
@@ -544,11 +584,18 @@ class StremioCore(context: Context) {
             is Stream.Source.Url -> source.value.url
             is Stream.Source.Tramvai -> {
                 val t = source.value
-                "$STREAMING_SERVER_BASE/${t.infoHash}/${t.fileIdx ?: STREAMING_SERVER_AUTO_FILE_INDEX}"
+                "${ServerSelectionStore.current}/${t.infoHash}/${t.fileIdx ?: STREAMING_SERVER_AUTO_FILE_INDEX}"
             }
             is Stream.Source.External -> source.value.externalUrl
             else -> null
         }
+    }
+
+    /** What tells a source from the others, whatever its add-on writes in its description. */
+    fun sourceId(stream: Stream): String? = when (val source = stream.source) {
+        is Stream.Source.Tramvai -> "${source.value.infoHash.lowercase()}:${source.value.fileIdx ?: ""}"
+        is Stream.Source.Url -> source.value.url
+        else -> null
     }
 
     // endregion
@@ -574,7 +621,6 @@ class StremioCore(context: Context) {
     }
 
     companion object {
-        const val STREAMING_SERVER_BASE = "http://127.0.0.1:11470"
         const val STREAMING_SERVER_AUTO_FILE_INDEX = -1
         private const val DEVICE_NAME = "android"
     }

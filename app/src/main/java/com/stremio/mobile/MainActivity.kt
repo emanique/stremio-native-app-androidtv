@@ -1,5 +1,8 @@
 package com.stremio.mobile
 
+import com.stremio.mobile.core.isTelevision
+import android.content.res.Configuration
+import android.content.Context
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -28,6 +31,7 @@ class MainActivity : ComponentActivity() {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return MainViewModel(
                     authRepository = app.container.authRepository,
+                    accountProfilesRepository = app.container.accountProfilesRepository,
                     boardRepository = app.container.boardRepository,
                     catalogRepository = app.container.catalogRepository,
                     addonRepository = app.container.addonRepository,
@@ -35,10 +39,23 @@ class MainActivity : ComponentActivity() {
                     updateRepository = app.container.updateRepository,
                     apkInstaller = app.container.apkInstaller,
                     serverController = app.container.serverController,
+                    serverSelectionStore = app.container.serverSelection,
                     core = app.container.core,
                     appContext = app.applicationContext,
                 ) as T
             }
+        }
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        if (newBase.isTelevision()) {
+            // Everything a little smaller, dialogs and menus included.
+            val scaled = Configuration().apply {
+                fontScale = 0f
+                densityDpi = (newBase.resources.configuration.densityDpi * TV_SCALE).toInt()
+            }
+            applyOverrideConfiguration(scaled)
         }
     }
 
@@ -85,5 +102,9 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    private companion object {
+        const val TV_SCALE = 0.85f
     }
 }

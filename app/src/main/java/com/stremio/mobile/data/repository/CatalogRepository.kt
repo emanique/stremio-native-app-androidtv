@@ -46,6 +46,8 @@ class CatalogRepository(private val core: StremioCore) {
         core.loadDiscover(request)
     }
 
+    fun loadDiscoverNextPage() = core.loadDiscoverNextPage()
+
     fun loadLibrary(request: com.stremio.core.models.LibraryWithFilters.LibraryRequest) {
         core.loadLibrary(request)
     }
@@ -61,6 +63,10 @@ class CatalogRepository(private val core: StremioCore) {
     fun removeFromLibrary(id: String) {
         core.removeFromLibrary(id)
     }
+
+    fun markAsWatched(videoId: String?, isWatched: Boolean) = core.markAsWatched(videoId, isWatched)
+
+    fun rate(rating: stremio.core.types.Rating?) = core.rate(rating)
 
     fun search(query: String): Flow<com.stremio.core.models.CatalogsWithExtra> {
         return core.search(query)
@@ -89,19 +95,7 @@ class CatalogRepository(private val core: StremioCore) {
         return discover.catalog.pages.flatMap { page ->
             val content = page.content
             if (content is com.stremio.core.models.LoadablePage.Content.Ready) {
-                content.value.metaItems.map { item ->
-                    CatalogItem(
-                        id = item.id,
-                        type = item.type,
-                        name = item.name,
-                        poster = item.poster,
-                        background = item.background,
-                        releaseInfo = item.releaseInfo,
-                        imdbRating = null,
-                        inCinema = item.inCinema,
-                        watched = item.watched
-                    )
-                }
+                content.value.metaItems.map { it.toCatalogItem() }
             } else {
                 emptyList()
             }

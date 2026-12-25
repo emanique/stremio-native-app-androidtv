@@ -1,5 +1,10 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.presentation.components.tvTextFieldKeys
+import androidx.activity.compose.BackHandler
+import com.stremio.mobile.presentation.components.LocalIsTv
+import android.net.Uri
+import android.content.Intent
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -22,9 +27,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -40,24 +51,24 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.LocalAutofillManager
-import com.facebook.FacebookCallback
-import com.facebook.FacebookException
-import com.facebook.login.LoginManager
-import com.facebook.login.LoginResult
 import com.stremio.mobile.core.theme.AccentPurple
-import com.stremio.mobile.core.theme.MutedText
-import com.stremio.mobile.core.theme.StremioBackground
-import com.stremio.mobile.auth.FacebookLoginBridge
+import com.stremio.mobile.core.theme.DarkMutedText
+import com.stremio.mobile.core.theme.DarkBackground
+import com.stremio.mobile.auth.FacebookBrowserLogin
 import com.stremio.mobile.presentation.components.StremioMark
 import com.stremio.mobile.presentation.components.ThemedButton
 import com.stremio.mobile.presentation.components.ThemedTextButton
+import com.stremio.mobile.presentation.components.StremioName
 
 enum class AuthScreen {
     Intro,
@@ -73,9 +84,28 @@ fun AuthFlow(
     onFacebookLogin: (String) -> Unit,
     onFacebookLoginError: (String) -> Unit,
     onSignup: (String, String, Boolean) -> Unit,
+    onAuthKey: (String) -> Unit,
     onClearError: () -> Unit,
 ) {
     var screen by rememberSaveable { mutableStateOf(AuthScreen.Intro) }
+
+    BackHandler(enabled = screen != AuthScreen.Intro) {
+        onClearError()
+        screen = AuthScreen.Intro
+    }
+
+    if (screen == AuthScreen.Intro && LocalIsTv.current) {
+        TvLoginScreen(
+            isLoading = isLoading,
+            error = error,
+            onAuthKey = onAuthKey,
+            onLoginClicked = {
+                onClearError()
+                screen = AuthScreen.Login
+            },
+        )
+        return
+    }
 
     when (screen) {
         AuthScreen.Intro -> IntroScreen(
@@ -135,31 +165,6 @@ private fun IntroScreen(
     onSignupClicked: () -> Unit,
 ) {
     val context = LocalContext.current
-    DisposableEffect(onFacebookLogin, onFacebookLoginError) {
-        val callback = object : FacebookCallback<LoginResult> {
-            override fun onSuccess(result: LoginResult) {
-                val token = result.accessToken.token
-                if (token.isBlank()) {
-                    onFacebookLoginError("Facebook did not return an access token.")
-                } else {
-                    onFacebookLogin(token)
-                }
-            }
-
-            override fun onCancel() {
-                onFacebookLoginError("Facebook login was cancelled.")
-            }
-
-            override fun onError(error: FacebookException) {
-                onFacebookLoginError(error.localizedMessage ?: "Facebook login failed")
-            }
-        }
-        LoginManager.getInstance().registerCallback(FacebookLoginBridge.callbackManager, callback)
-        onDispose {
-            LoginManager.getInstance().unregisterCallback(FacebookLoginBridge.callbackManager)
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -168,8 +173,8 @@ private fun IntroScreen(
                     colorStops = arrayOf(
                         0.0f to Color(0xFF7D58F4),
                         0.18f to Color(0xFF403075),
-                        0.42f to StremioBackground,
-                        1.0f to StremioBackground,
+                        0.42f to DarkBackground,
+                        1.0f to DarkBackground,
                     ),
                 ),
             )
@@ -187,12 +192,7 @@ private fun IntroScreen(
                 horizontalArrangement = Arrangement.spacedBy(22.dp),
             ) {
                 StremioMark(modifier = Modifier.size(58.dp))
-                Text(
-                    text = "stremio",
-                    color = Color.White,
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Normal,
-                )
+                StremioName(fontSize = 32.sp, color = Color.White)
             }
             Spacer(modifier = Modifier.height(68.dp))
             Text(
@@ -216,12 +216,11 @@ private fun IntroScreen(
                 enabled = !isLoading,
                 onClick = {
                     onClearError()
-                    val activity = context.findActivity()
-                    if (activity == null) {
-                        onFacebookLoginError("Facebook login requires an active app screen.")
-                    } else {
-                        LoginManager.getInstance().logInWithReadPermissions(activity, listOf("email"))
-                    }
+                    val state = FacebookBrowserLogin.newState()
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(FacebookBrowserLogin.loginUrl(state)))
+                    runCatching { context.startActivity(intent) }
+                        .onSuccess { onFacebookLogin(state) }
+                        .onFailure { onFacebookLoginError("No browser found to log in with Facebook.") }
                 },
             )
             if (isLoading) {
@@ -424,13 +423,22 @@ private fun AuthFormScaffold(
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = subtitle,
-                color = MutedText,
+                color = DarkMutedText,
                 fontSize = 16.sp,
                 lineHeight = 22.sp,
             )
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // Above the fields: under them it is hidden by the keyboard.
+                if (error != null) {
+                    Text(
+                        text = error,
+                        color = Color(0xFFFFC66D),
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
+                    )
+                }
                 content()
                 if (isLoading) {
                     CircularProgressIndicator(
@@ -438,14 +446,6 @@ private fun AuthFormScaffold(
                             .align(Alignment.CenterHorizontally)
                             .size(28.dp),
                         color = AccentPurple,
-                    )
-                }
-                if (error != null) {
-                    Text(
-                        text = error,
-                        color = Color(0xFFFFC66D),
-                        fontSize = 14.sp,
-                        lineHeight = 19.sp,
                     )
                 }
             }
@@ -461,21 +461,42 @@ private fun AuthTextField(
     isPassword: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    var isShown by rememberSaveable { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.tvTextFieldKeys().fillMaxWidth(),
         label = { Text(label) },
         singleLine = true,
-        visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        visualTransformation = if (isPassword && !isShown) PasswordVisualTransformation() else VisualTransformation.None,
+        // Without the type, the keyboard corrects the password and adds spaces, and nobody sees it.
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Email,
+        ),
+        // On a television the arrows would stop on it.
+        trailingIcon = if (isPassword && !LocalIsTv.current) {
+            {
+                IconButton(onClick = { isShown = !isShown }) {
+                    Icon(
+                        imageVector = if (isShown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (isShown) "Hide password" else "Show password",
+                        tint = DarkMutedText,
+                    )
+                }
+            }
+        } else {
+            null
+        },
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = Color.White,
             unfocusedTextColor = Color.White,
             focusedBorderColor = AccentPurple,
             unfocusedBorderColor = Color(0xFF555160),
-            focusedLabelColor = MutedText,
-            unfocusedLabelColor = MutedText,
+            focusedLabelColor = DarkMutedText,
+            unfocusedLabelColor = DarkMutedText,
             cursorColor = AccentPurple,
         ),
     )
@@ -498,7 +519,7 @@ private fun AuthCheckRow(
             onCheckedChange = onCheckedChange,
             colors = CheckboxDefaults.colors(
                 checkedColor = AccentPurple,
-                uncheckedColor = MutedText,
+                uncheckedColor = DarkMutedText,
                 checkmarkColor = Color.White,
             ),
         )

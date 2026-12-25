@@ -1,5 +1,9 @@
 package com.stremio.mobile.presentation.screens.player
 
+import androidx.compose.ui.focus.focusRequester
+import com.stremio.mobile.presentation.components.tvIndicationOr
+import com.stremio.mobile.presentation.components.tvSliderKeys
+import com.stremio.mobile.presentation.components.LocalTvPlayRequester
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeMute
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.FastForward
@@ -41,6 +46,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -78,7 +84,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.stremio.mobile.core.theme.AccentPurple
-import com.stremio.mobile.core.theme.MutedText
+import com.stremio.mobile.core.theme.DarkMutedText
 import com.stremio.mobile.player.PlayerResizeMode
 import com.stremio.mobile.presentation.components.LiquidGlassCard
 import com.stremio.mobile.presentation.components.GlassLegibility
@@ -102,6 +108,12 @@ data class PlayerControlsState(
     val canSelectAudio: Boolean,
     val isMuted: Boolean,
     val volumeFraction: Float,
+    /** The series has a next episode. */
+    val hasNextEpisode: Boolean = false,
+    /** The next episode was asked for and its source is being found. */
+    val isNextEpisodeLoading: Boolean = false,
+    /** It is a series: its episodes can be listed. */
+    val hasEpisodes: Boolean = false,
 )
 
 class PlayerControlsActions(
@@ -116,6 +128,8 @@ class PlayerControlsActions(
     val onShowSubtitles: () -> Unit,
     val onShowAudio: () -> Unit,
     val onToggleStats: () -> Unit,
+    val onNextEpisode: () -> Unit = {},
+    val onShowEpisodes: () -> Unit = {},
 )
 
 @Composable
@@ -266,6 +280,7 @@ fun ClassicPlayerControls(
                         IconButton(
                             onClick = actions.onPlayPause,
                             modifier = Modifier
+                                .tvPlayTarget()
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(12.dp))
                         ) {
@@ -275,6 +290,46 @@ fun ClassicPlayerControls(
                                 tint = Color.White,
                                 modifier = Modifier.size(24.dp)
                             )
+                        }
+
+                        if (state.hasNextEpisode) {
+                            IconButton(
+                                onClick = actions.onNextEpisode,
+                                enabled = !state.isNextEpisodeLoading,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SkipNext,
+                                    contentDescription = "Next episode",
+                                    tint = if (state.isNextEpisodeLoading) DarkMutedText else Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+
+                        if (state.hasEpisodes) {
+                            TextButton(
+                                onClick = actions.onShowEpisodes,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VideoLibrary,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Episodes",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
 
                         IconButton(
@@ -458,6 +513,7 @@ fun ModernPlayerControls(
                                     .matchParentSize()
                                     .clip(CircleShape)
                                     .background(Color(0x16000000))
+                                    .tvPlayTarget()
                                     .clickable(onClick = {
                                         if (hapticsEnabled) {
                                             haptic.performHapticFeedback(
@@ -495,6 +551,25 @@ fun ModernPlayerControls(
                             actions.onSkipForward()
                         },
                     )
+
+                    if (state.hasNextEpisode) {
+                        SpringGlassIconButton(
+                            imageVector = Icons.Filled.SkipNext,
+                            contentDescription = "Next episode",
+                            backdrop = backdrop,
+                            glassEffectsMode = glassEffectsMode,
+                            size = 38,
+                            onClick = {
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(
+                                        if (hapticsIntensity == "Light") HapticFeedbackType.TextHandleMove
+                                        else HapticFeedbackType.LongPress
+                                    )
+                                }
+                                actions.onNextEpisode()
+                            },
+                        )
+                    }
                     }
                 }
     
@@ -590,6 +665,18 @@ private fun ModernTopPill(
                     onDismissRequest = { moreExpanded = false },
                     modifier = Modifier.background(Color(0xEE141422)),
                 ) {
+                    if (state.hasEpisodes) {
+                        DropdownMenuItem(
+                            text = { Text("Episodes", color = Color.White) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.VideoLibrary, contentDescription = null, tint = Color.White)
+                            },
+                            onClick = {
+                                moreExpanded = false
+                                actions.onShowEpisodes()
+                            },
+                        )
+                    }
                     if (state.canSelectSubtitles) {
                         DropdownMenuItem(
                             text = { Text("Subtitles", color = Color.White) },
@@ -682,7 +769,7 @@ private fun PlayerTimeline(
             color = Color.White.copy(alpha = 0.8f),
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.width(44.dp),
+            modifier = Modifier.width(58.dp),
             textAlign = TextAlign.Center,
         )
 
@@ -707,7 +794,9 @@ private fun PlayerTimeline(
                     activeTickColor = Color.Transparent,
                     inactiveTickColor = Color.Transparent,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvSliderKeys(onLeft = actions.onSkipBack, onRight = actions.onSkipForward),
             )
         }
 
@@ -724,7 +813,7 @@ private fun PlayerTimeline(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier
-                .width(44.dp)
+                .width(58.dp)
                 .clickable { remainingTimeMode = !remainingTimeMode },
             textAlign = TextAlign.Center,
         )
@@ -806,7 +895,9 @@ private fun ModernTimeline(
                         activeTickColor = Color.Transparent,
                         inactiveTickColor = Color.Transparent,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvSliderKeys(onLeft = actions.onSkipBack, onRight = actions.onSkipForward),
                 )
             }
         }
@@ -934,11 +1025,16 @@ private fun PlayerIconButton(
         Icon(
             imageVector = imageVector,
             contentDescription = contentDescription,
-            tint = if (enabled) Color.White else MutedText,
+            tint = if (enabled) Color.White else DarkMutedText,
             modifier = Modifier.size(22.dp),
         )
     }
 }
+
+/** Focused by the remote control when the controls appear. */
+@Composable
+private fun Modifier.tvPlayTarget(): Modifier =
+    LocalTvPlayRequester.current?.let { focusRequester(it) } ?: this
 
 @Composable
 private fun SpringGlassIconButton(
@@ -970,7 +1066,7 @@ private fun SpringGlassIconButton(
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = interactionSource,
-                    indication = null,
+                    indication = tvIndicationOr(null),
                     onClick = onClick,
                 ),
             contentAlignment = Alignment.Center,

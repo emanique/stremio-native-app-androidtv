@@ -1,5 +1,6 @@
 package com.stremio.mobile.presentation.components
 
+import com.stremio.mobile.core.theme.TextPrimary
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -20,10 +21,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.stremio.mobile.core.theme.ScreenGutter
+import com.stremio.mobile.data.repository.AccountProfile
 
 @Composable
 fun BoardHeader(
     onOpenSearch: () -> Unit,
+    profile: AccountProfile? = null,
+    onSwitchProfile: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier
@@ -37,12 +41,7 @@ fun BoardHeader(
                 .size(44.dp),
         )
         Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = "STREMIO",
-            color = Color.White,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Normal,
-        )
+        StremioName(fontSize = 20.sp)
         Spacer(modifier = Modifier.weight(1f))
         Box(
             modifier = Modifier
@@ -53,9 +52,19 @@ fun BoardHeader(
             Icon(
                 imageVector = Icons.Default.Search,
                 contentDescription = "Search",
-                tint = Color.White,
+                tint = TextPrimary,
                 modifier = Modifier.size(28.dp),
             )
+        }
+        if (profile != null) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clickable(onClickLabel = "Switch profile", onClick = onSwitchProfile),
+                contentAlignment = Alignment.Center,
+            ) {
+                ProfileImage(profile.imageUrl, profile.name, 32.dp)
+            }
         }
     }
 }

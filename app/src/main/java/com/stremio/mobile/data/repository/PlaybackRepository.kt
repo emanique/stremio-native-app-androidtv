@@ -1,9 +1,11 @@
 package com.stremio.mobile.data.repository
 
+import com.stremio.mobile.server.ServerAddons
 import android.net.Uri
 import com.stremio.mobile.core.StremioCore
 import com.stremio.mobile.data.model.StreamOption
 import com.stremio.mobile.player.ExternalSubtitle
+import com.stremio.mobile.server.ServerStreamUrls
 import com.stremio.mobile.player.LanguageCatalog
 import com.stremio.mobile.player.PlaybackManager
 import com.stremio.mobile.player.PlaybackState
@@ -65,14 +67,25 @@ class PlaybackRepository(
             preferredSubtitleLang = preferredLang,
             engine = engine,
             settings = settings,
+            convertedUri = ServerStreamUrls.converted(url)?.let(Uri::parse),
         )
+        core.playerVideoParamsChanged(videoFilename(option, url))
         return true
+    }
+
+    /** Add-ons use the file name to find the subtitles that fit this version of the film. */
+    private fun videoFilename(option: StreamOption, url: String): String {
+        val stream = option.core.stream
+        return stream.behaviorHints.filename
+            ?: stream.description?.lines()?.firstOrNull { VIDEO_FILE.containsMatchIn(it) }?.trim()
+            ?: url.substringBefore('?').substringAfterLast('/').takeIf { VIDEO_FILE.containsMatchIn(it) }
+            ?: option.name
     }
 
     fun playerFlow(): Flow<com.stremio.core.models.Player> = core.playerFlow()
 
     fun extractAddonSubtitles(player: com.stremio.core.models.Player): List<ExternalSubtitle> {
-        return player.subtitles.flatMap { loadable ->
+        return player.subtitles.filterNot { ServerAddons.isOfAnotherServer(it.request.base) }.flatMap { loadable ->
             val subtitles = loadable.ready?.subtitles ?: return@flatMap emptyList()
             subtitles.map { subtitle ->
                 ExternalSubtitle(
@@ -132,6 +145,14 @@ class PlaybackRepository(
 
     fun reportPausedChanged(paused: Boolean) = runCatching { core.playerPausedChanged(paused) }
 
+    /** Saves where the film is now, more recent than the last periodic report. */
+    fun reportCurrentPosition() {
+        val state = playbackManager.getPlayer()?.runtimeState?.value ?: return
+        if (state.positionMs > 0 && state.durationMs > 0) reportTimeChanged(state.positionMs, state.durationMs)
+    }
+
+    fun reportClosed() = runCatching { core.unloadPlayer() }
+
     fun reportEnded() = runCatching { core.playerEnded() }
 
     fun reportNextVideo() = runCatching { core.playerNextVideo() }
@@ -147,5 +168,9 @@ class PlaybackRepository(
 
     fun updateSubtitlePrefs(sizePercent: Int, offsetPercent: Int) {
         runCatching { core.updateSubtitleSettings(sizePercent = sizePercent, offsetPercent = offsetPercent) }
+    }
+
+    private companion object {
+        val VIDEO_FILE = Regex("\\.(mkv|mp4|avi|m4v|mov|ts|webm|wmv)$", RegexOption.IGNORE_CASE)
     }
 }
