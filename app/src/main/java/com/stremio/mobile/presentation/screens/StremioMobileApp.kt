@@ -715,6 +715,35 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                         shape = RoundedCornerShape(20.dp),
                     )
                 }
+                is UpdateState.Error -> if (update.duringInstall) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = viewModel::dismissUpdateDialog,
+                        title = {
+                            Text(
+                                text = "Update Not Installed",
+                                color = TextPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "${update.message}\n\nThe update is offered again the next time the app opens.",
+                                color = MutedText,
+                                fontSize = 14.sp
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = viewModel::dismissUpdateDialog
+                            ) {
+                                Text(text = "Close", color = AccentPurple, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        containerColor = DialogSurface,
+                        shape = RoundedCornerShape(20.dp),
+                    )
+                }
                 else -> Unit
             }
 

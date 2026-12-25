@@ -36,7 +36,8 @@ sealed interface UpdateState {
         val file: File,
         val needsUnknownSourcesPermission: Boolean = false,
     ) : UpdateState
-    data class Error(val message: String) : UpdateState
+    /** [duringInstall]: the person had asked for the update, so the reason is shown on any screen. */
+    data class Error(val message: String, val duringInstall: Boolean = false) : UpdateState
 }
 
 class UpdateRepository(private val context: Context) {
@@ -101,7 +102,10 @@ class UpdateRepository(private val context: Context) {
         info: UpdateInfo,
         onProgress: (bytesRead: Long, totalBytes: Long?) -> Unit,
     ): File = withContext(Dispatchers.IO) {
-        val updatesDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "updates").apply { mkdirs() }
+        // Versions up to 1.3.1 used the shared storage, where a folder left by another installation
+        // of the app cannot be written.
+        context.getExternalFilesDir(null)?.let { File(it, "updates").deleteRecursively() }
+        val updatesDir = File(context.filesDir, "updates").apply { mkdirs() }
         // The APKs of earlier updates would stay on the device for good.
         updatesDir.listFiles()?.forEach { it.delete() }
         val destination = File(updatesDir, info.apkName)

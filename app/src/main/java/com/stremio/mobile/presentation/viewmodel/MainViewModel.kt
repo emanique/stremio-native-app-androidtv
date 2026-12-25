@@ -907,7 +907,7 @@ class MainViewModel(
                 installDownloadedUpdate(file)
             }.onFailure { error ->
                 Timber.e(error, "Failed to download update")
-                _updateState.value = UpdateState.Error(error.message ?: "Update download failed.")
+                _updateState.value = UpdateState.Error(error.message ?: "Update download failed.", duringInstall = true)
             }
         }
     }
@@ -921,7 +921,7 @@ class MainViewModel(
             )
         }.onFailure { error ->
             Timber.e(error, "Failed to launch APK installer")
-            _updateState.value = UpdateState.Error(error.message ?: "Could not open the system installer.")
+            _updateState.value = UpdateState.Error(error.message ?: "Could not open the system installer.", duringInstall = true)
         }
     }
 
