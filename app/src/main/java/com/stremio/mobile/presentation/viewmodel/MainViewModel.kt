@@ -266,7 +266,7 @@ class MainViewModel(
             isAutoUpdateEnabled = values[50] as Boolean,
             serverPingStatus = values[1] as String,
             isPingLoading = values[2] as Boolean,
-            serverVersion = "0.1.8",
+            serverVersion = (values[21] as com.stremio.core.models.StreamingServer.Settings?)?.serverVersion.orEmpty(),
             serverConfigPath = configPath,
             serverCachePath = cachePath,
             latestIntentUri = values[3] as String?,

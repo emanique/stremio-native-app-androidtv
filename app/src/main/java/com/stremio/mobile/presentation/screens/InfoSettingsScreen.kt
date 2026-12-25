@@ -88,7 +88,7 @@ fun InfoSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 ServerDetailRow(label = "Stremio Native by KriKas", value = BuildConfig.VERSION_NAME)
-                ServerDetailRow(label = "Streaming Server Version", value = serverVersion)
+                ServerDetailRow(label = "Streaming Server Version", value = serverVersion.ifBlank { "Not connected" })
                 ServerDetailRow(label = "Database Config Path", value = serverConfigPath)
                 ServerDetailRow(label = "Server Cache Directory", value = serverCachePath)
             }

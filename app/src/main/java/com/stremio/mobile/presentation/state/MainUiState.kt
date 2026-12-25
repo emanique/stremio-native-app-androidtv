@@ -14,7 +14,7 @@ data class MainUiState(
 
     val serverPingStatus: String = "Not checked",
     val isPingLoading: Boolean = false,
-    val serverVersion: String = "0.1.8",
+    val serverVersion: String = "",
     val serverConfigPath: String = "",
     val serverCachePath: String = "",
     val latestIntentUri: String? = null,
