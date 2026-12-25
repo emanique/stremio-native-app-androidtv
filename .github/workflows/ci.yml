@@ -1,8 +1,7 @@
 name: Android CI
 
+# Not on each push: the tests also run in every release.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 

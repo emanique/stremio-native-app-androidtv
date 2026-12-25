@@ -106,8 +106,8 @@ tasks.register<Exec>("compileCoreJniLibs") {
 
 tasks.register("compileNativeLibs") {
     group = "build"
-    description = "Compiles all native JNI libraries (stream-server and stremio-core)"
-    dependsOn("compileCoreJniLibs", ":app:copyStreamServerJniLibs")
+    description = "Compiles all native JNI libraries (stremio-core)"
+    dependsOn("compileCoreJniLibs")
 }
 
 fun signingPropertyOrEnv(name: String): String? =

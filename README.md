@@ -37,23 +37,24 @@ cd stremio-native-app-androidtv
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-The server inside the app is built apart, before the app (needs Rust, `cargo-ndk` and vcpkg; see
-`.github/workflows/release.yml` for the exact steps). Without it a new install stops at "stream_server
-JNI library is unavailable":
+The server inside the app comes already compiled from
+[stremio-native-local-server](https://github.com/emanique/stremio-native-local-server); `server.txt` says which
+version. Get it before building the app, otherwise a new install stops at "stream_server JNI library
+is unavailable":
 
 ```bash
-.github/scripts/build-stream-server.sh arm64-v8a
+.github/scripts/get-server.sh
 ```
 
 ## Releases
 
-Pushing a tag such as `v1.3.0` builds everything and publishes the signed APKs. It needs three
+Pushing a tag such as `v1.3.0` builds the app and publishes the signed APKs. It needs three
 repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` (of the keystore and
 of the key) and `ANDROID_KEY_ALIAS`.
 
 ## Folders
 
 - `app/`: the app
-- `stream-server/`: the streaming server (MIT), based on [stream-server](https://github.com/stremio-native/stream-server)
+- `server.txt`: the version of the streaming server
 - `streamio-core-kotlin/`: Kotlin bridge to the Stremio core (submodule)
 - `third_party/mpv-android-lib/`: MPV for Android, see its LICENSE
