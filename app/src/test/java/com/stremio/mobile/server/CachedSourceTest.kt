@@ -36,4 +36,13 @@ class CachedSourceTest {
         assertNull(CachedSource.better(listOf(Source("bb", 0, Kept.Nothing)), "aa"))
         assertNull(CachedSource.better(listOf(Source("bb", 0, Kept.All), Source("aa", 0, Kept.All)), "aa"))
     }
+
+    @Test
+    fun opensWhatTheServerSays() {
+        val answer = JSONObject("""{"source":{"infoHash":"BB","fileIdx":2,"kept":"part"}}""")
+        assertEquals("bb:2", CachedSource.chosen(answer, "aa"))
+        assertEquals("bb:2", CachedSource.chosen(answer, null))
+        assertEquals(null, CachedSource.chosen(answer, "bb"))
+        assertEquals(null, CachedSource.chosen(JSONObject("""{"source":null}"""), null))
+    }
 }

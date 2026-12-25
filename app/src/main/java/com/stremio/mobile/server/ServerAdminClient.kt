@@ -18,6 +18,9 @@ class ServerAdminClient(val baseUrl: String) {
     suspend fun files(hash: String): JSONObject = json("/cache/$hash/files")
     /** What MyPlaylist offers for a film or an episode: the sources in the cache. */
     suspend fun cachedStreams(type: String, videoId: String): JSONObject = json("/myplaylist/stream/$type/$videoId.json")
+    /** The source to open when a title is continued. [type] and [videoId] are already escaped. */
+    suspend fun resumeSource(type: String, videoId: String, remembered: String?): JSONObject =
+        json("/myplaylist/resume/$type/$videoId.json" + if (remembered != null) "?remembered=${Uri.encode(remembered)}" else "")
     suspend fun central(hash: String): JSONObject = json("/cache/$hash/central")
     suspend fun settings(): JSONObject = json("/settings").optJSONObject("values") ?: JSONObject()
     suspend fun deviceInfo(): JSONObject = json("/device-info")

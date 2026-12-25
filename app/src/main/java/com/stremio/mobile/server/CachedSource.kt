@@ -7,9 +7,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
- * Continue Watching opens the source that was used last, whatever server it was used with. After
- * a change of server the film may be in the cache of the new one from another source: that one is
- * opened then, instead of downloading the old source again.
+ * Continue Watching opens the source that the server in use has in its cache, and between equals
+ * the one opened last on that server by any device. A device remembers only its own last source: it
+ * is opened when the server has nothing of the title.
  */
 object CachedSource {
     /** How much of a file the server has. The order matters: more is better. */
@@ -29,23 +29,45 @@ object CachedSource {
     ): LocalStreamSelection {
         // Only a torrent is downloaded by the server.
         if (remembered.sourceId?.contains("://") == true) return remembered
-        val found = withTimeoutOrNull(TIMEOUT_MS) {
-            try {
-                better(search(client, type, videoId), remembered.sourceId?.substringBefore(':'))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-        } ?: return remembered
+        return find(remembered.sourceId?.substringBefore(':'), type, videoId, client) ?: remembered
+    }
+
+    /** The source that the server in use has of a title that this device has never opened. */
+    suspend fun startedElsewhere(
+        type: String,
+        videoId: String,
+        client: ServerAdminClient = ServerAdminClient(ServerSelectionStore.current),
+    ): LocalStreamSelection? = find(null, type, videoId, client)
+
+    private suspend fun find(remembered: String?, type: String, videoId: String, client: ServerAdminClient): LocalStreamSelection? {
+        val id = withTimeoutOrNull(TIMEOUT_MS) {
+            val answer = attempt { client.resumeSource(Uri.encode(type), Uri.encode(videoId), remembered) }
+            // Servers before /myplaylist/resume.
+            if (answer == null) attempt { better(search(client, type, videoId), remembered)?.id } else chosen(answer, remembered)
+        } ?: return null
         return LocalStreamSelection(
-            key = found.id,
+            key = id,
             addonTitle = "",
             name = "",
             description = null,
             quality = null,
-            sourceId = found.id,
+            sourceId = id,
         )
+    }
+
+    private suspend fun <T> attempt(block: suspend () -> T?): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Source in the [answer] of /myplaylist/resume, or null when it is the one [remembered]. */
+    fun chosen(answer: JSONObject, remembered: String?): String? {
+        val source = answer.optJSONObject("source") ?: return null
+        val hash = source.optString("infoHash").lowercase()
+        return "$hash:${source.optInt("fileIdx", -1)}".takeIf { hash.isNotEmpty() && !hash.equals(remembered, ignoreCase = true) }
     }
 
     private suspend fun search(client: ServerAdminClient, type: String, videoId: String): List<Source> {

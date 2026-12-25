@@ -1171,9 +1171,20 @@ class MainViewModel(
         selectedSection.value = MainSection.Home
     }
 
-    /** On a phone, Continue Watching goes straight to the last source used on this device. */
+    /**
+     * On a phone, Continue Watching goes straight to the last source: the one used on this device, or
+     * the one the server has when the title was started on another.
+     */
     fun openContinueWatching(item: CatalogItem) {
-        if (localContinueWatchingStreamSelection(item) != null) openStreams(item) else openDetails(item)
+        if (localContinueWatchingStreamSelection(item) != null) {
+            openStreams(item)
+            return
+        }
+        streamsJob?.cancel()
+        streamsJob = viewModelScope.launch {
+            val selection = CachedSource.startedElsewhere(item.type, continueWatchingVideoKey(item))
+            if (selection != null) openRememberedContinueWatchingStream(item, selection) else openDetails(item)
+        }
     }
 
     fun openStreams(item: CatalogItem) {
@@ -2120,7 +2131,16 @@ class MainViewModel(
         openDetails(item)
         streamsJob?.cancel()
         streamsJob = launchStreamsMenuJob(item)
-        localContinueWatchingStreamSelection(item)?.let { resumeLastStream(item, it) }
+        val remembered = localContinueWatchingStreamSelection(item)
+        if (remembered != null) {
+            resumeLastStream(item, remembered)
+        } else if (item.isContinueWatching) {
+            // Started on another device: the server may have its source.
+            resumeJob?.cancel()
+            resumeJob = viewModelScope.launch {
+                CachedSource.startedElsewhere(item.type, continueWatchingVideoKey(item))?.let { resumeLastStream(item, it) }
+            }
+        }
     }
 
     /** Continue Watching goes straight to the last source, with the details behind the player. */
