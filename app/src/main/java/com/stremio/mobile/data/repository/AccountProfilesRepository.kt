@@ -1,6 +1,7 @@
 package com.stremio.mobile.data.repository
 
 import android.content.Context
+import com.stremio.mobile.server.ServerAddons
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -55,33 +56,66 @@ class AccountProfilesRepository(context: Context) {
         parseProfiles(owner, currentId = user.optString("_id"))
     }
 
-    /**
-     * All profiles share the add-ons of the master account: copies them to each sub-profile.
-     * Does nothing inside a sub-profile.
-     */
-    suspend fun shareAddons(currentKey: String, profiles: List<AccountProfile>) = withContext(Dispatchers.IO) {
-        if (profiles.none { it.isMaster && it.isCurrent }) return@withContext
-        val subProfiles = profiles.filter { !it.isMaster }
-        if (subProfiles.isEmpty()) return@withContext
+    /** Lets every sub-profile manage its own add-ons. Does nothing inside a sub-profile. */
+    suspend fun allowAddons(profiles: List<AccountProfile>) {
+        if (profiles.none { it.isMaster && it.isCurrent }) return
         runCatching {
-            subProfiles.filter { !it.canManageAddons }.forEach { profile ->
+            profiles.filter { !it.isMaster && !it.canManageAddons }.forEach { profile ->
                 update(profile.id, profile.name, profile.avatar, pin = "", gravatar = profile.gravatar)
             }
-            val addons = call(
-                "addonCollectionGet",
-                JSONObject().put("type", "AddonCollectionGet").put("authKey", currentKey).put("update", true),
-            ).optJSONArray("addons") ?: JSONArray()
-            if (addons.length() == 0) return@runCatching
-            subProfiles.forEach { profile ->
-                call(
-                    "premiumPrefs/setProfileAddons",
-                    JSONObject().put("type", "SetProfileAddons").put("authKey", currentKey)
-                        .put("profileId", profile.id).put("addons", addons),
-                )
+        }.onFailure { Timber.w("Could not update the profiles: %s", it.javaClass.simpleName) }
+    }
+
+    /**
+     * Gives the open account the add-ons it must have (see [AccountAddons]) and saves them when
+     * something changed. The list always comes from the account, never from the copy on the device,
+     * and nothing is saved when it cannot be read.
+     */
+    suspend fun syncAddons(currentKey: String, serverUrl: String?) = withContext(Dispatchers.IO) {
+        runCatching {
+            val own = addons(currentKey) ?: return@runCatching
+            val user = getUser(currentKey)
+            val main = if (user.isNull("parent_id")) null else masterKey()?.let { key ->
+                runCatching {
+                    // The saved key may be of another account.
+                    if (getUser(key).optString("_id") == user.optString("parent_id")) addons(key) else null
+                }.getOrNull()
             }
-        }.onFailure { Timber.w("Could not share the add-ons with the profiles: %s", it.javaClass.simpleName) }
+            val server = serverUrl?.let { url -> ServerAddons.PATHS.mapNotNull { serverAddon("$url/$it") } }.orEmpty()
+            val next = AccountAddons.merge(own, main, server)
+            if (AccountAddons.same(own, next)) return@runCatching
+            call(
+                "addonCollectionSet",
+                JSONObject().put("type", "AddonCollectionSet").put("authKey", currentKey).put("addons", JSONArray(next)),
+            )
+            Timber.i("Saved the add-ons of the account: %d before, %d now", own.size, next.size)
+        }.onFailure { Timber.w("Could not update the add-ons: %s", it.javaClass.simpleName) }
         Unit
     }
+
+    /** Null when the list is missing or empty: an account always has add-ons. */
+    private fun addons(key: String): List<JSONObject>? {
+        val list = call(
+            "addonCollectionGet",
+            JSONObject().put("type", "AddonCollectionGet").put("authKey", key).put("update", true),
+        ).optJSONArray("addons") ?: return null
+        return List(list.length()) { list.getJSONObject(it) }.takeIf { it.isNotEmpty() }
+    }
+
+    private fun serverAddon(transportUrl: String): JSONObject? = runCatching {
+        val connection = URL(transportUrl).openConnection() as HttpURLConnection
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 5_000
+        val manifest = try {
+            if (connection.responseCode != 200) return@runCatching null
+            JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            connection.disconnect()
+        }
+        if (manifest.optString("id").isEmpty()) return@runCatching null
+        JSONObject().put("transportUrl", transportUrl).put("manifest", manifest)
+            .put("flags", JSONObject().put("official", false).put("protected", false))
+    }.getOrNull()
 
     suspend fun create(name: String, avatar: Int?, pin: String) {
         send(

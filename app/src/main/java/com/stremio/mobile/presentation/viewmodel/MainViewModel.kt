@@ -5,6 +5,7 @@ import com.stremio.mobile.presentation.screens.AccountProfilesUiState
 import com.stremio.mobile.data.repository.AccountProfilesRepository
 import com.stremio.mobile.data.repository.AccountProfile
 import android.content.Context
+import android.widget.Toast
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -63,6 +64,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -161,7 +164,8 @@ class MainViewModel(
         private val PROFILES_ON_START_MS = 30_000L
         private val PROFILE_SWITCH_MS = 20_000L
         private val MAX_SHOWN_SHELVES = 6
-        private val SERVER_ADDON_CHECKS_MS = listOf(3_000L, 12_000L)
+    /** One change at a time: each one saves the whole list. */
+    private val addonChanges = Mutex()
     private val UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
 
     private val serverPingStatus = MutableStateFlow("Not checked")
@@ -482,7 +486,7 @@ class MainViewModel(
                 profiles = profiles,
                 error = (changeError ?: result.exceptionOrNull())?.let { it.message ?: "The profiles could not be read" },
             )
-            if (result.isSuccess) accountProfilesRepository.shareAddons(key, profiles)
+            if (result.isSuccess) accountProfilesRepository.allowAddons(profiles)
         }
     }
 
@@ -501,66 +505,15 @@ class MainViewModel(
         viewModelScope.launch {
             combine(serverController.state, account) { server, account ->
                 // Add-ons belong to the account: one at 127.0.0.1 would not work on the other devices.
-                (server as? StreamingServerState.Ready)?.baseUrl
-                    ?.takeIf { it != ServerSelectionStore.LOCAL_URL }
-                    ?.let { it to account.authKey }
-            }.distinctUntilChanged().collectLatest { selection ->
-                val (baseUrl, _) = selection ?: return@collectLatest
-                // Every account and profile brings its own add-ons a little after it opens,
-                // which replace the ones that are here: look again when they had time to arrive.
-                for (wait in SERVER_ADDON_CHECKS_MS) {
-                    delay(wait)
-                    ServerAddons.PATHS.forEach { path -> installServerAddon(baseUrl, path) }
+                val baseUrl = (server as? StreamingServerState.Ready)?.baseUrl?.takeIf { it != ServerSelectionStore.LOCAL_URL }
+                account.authKey?.let { it to baseUrl }
+            }.distinctUntilChanged().collectLatest { opened ->
+                val (key, baseUrl) = opened ?: return@collectLatest
+                addonChanges.withLock {
+                    accountProfilesRepository.syncAddons(key, baseUrl)
+                    core.pullAddons()
                 }
             }
-        }
-    }
-
-    /**
-     * Makes sure the open account has the add-on served by the streaming server in use, so that
-     * what the server has is the same for every account. The same add-on of another server, such as
-     * the one inside another device, is removed.
-     */
-    private suspend fun installServerAddon(baseUrl: String, path: String) {
-        val transportUrl = "$baseUrl/$path"
-        val installed = withTimeoutOrNull(10_000) {
-            core.addons().mapNotNull { state ->
-                (state.catalog?.content as? com.stremio.core.models.LoadableAddonCatalog.Content.Ready)
-                    ?.value?.items?.takeIf { state.selected?.request?.base?.isEmpty() == true }
-            }.first()
-        } ?: return
-        if (installed.none { it.transportUrl == transportUrl }) {
-            val exists = withContext(Dispatchers.IO) {
-                runCatching {
-                    val connection = URL(transportUrl).openConnection() as HttpURLConnection
-                    connection.connectTimeout = 5_000
-                    connection.readTimeout = 5_000
-                    try { connection.responseCode == 200 } finally { connection.disconnect() }
-                }.getOrDefault(false)
-            }
-            if (!exists) return
-            // Read again and again instead of waiting for the event: a server in the same network
-            // can answer before anyone listens, and then the event never comes.
-            core.loadAddonDetails(transportUrl)
-            val addon = withTimeoutOrNull(15_000) {
-                var found: com.stremio.core.types.addon.AddonDescriptor? = null
-                while (found == null) {
-                    delay(200)
-                    found = core.getAddonDetails().takeIf { it.selected?.transportUrl == transportUrl }
-                        ?.let { it.remoteAddon?.content as? com.stremio.core.models.LoadableDescriptor.Content.Ready }?.value
-                }
-                found
-            }
-            if (addon == null) {
-                Timber.w("The server add-on %s could not be read", transportUrl)
-                return
-            }
-            core.installAddon(addon)
-            Timber.i("Installed server add-on %s", transportUrl)
-        }
-        installed.filter { it.transportUrl != transportUrl && it.transportUrl.endsWith("/$path") }.forEach {
-            core.uninstallAddon(it)
-            Timber.i("Removed the add-on of another server %s", it.transportUrl)
         }
     }
 
@@ -1926,7 +1879,8 @@ class MainViewModel(
     }
 
     fun onAppForegrounded() {
-        // No-op for now, symmetry/future use
+        // Another device may have changed the add-ons meanwhile.
+        viewModelScope.launch { addonChanges.withLock { core.pullAddons() } }
     }
 
     fun onAppBackgrounded() {
@@ -2279,8 +2233,21 @@ class MainViewModel(
         addonRepository.selectFilter(request)
     }
 
+    /** [change] is made on the list the account has now, and not at all when it cannot be read. */
+    private fun changeAddons(change: () -> Unit) {
+        viewModelScope.launch {
+            addonChanges.withLock {
+                if (core.pullAddons()) {
+                    change()
+                } else {
+                    Toast.makeText(appContext, "The add-ons of the account could not be read. Try again.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     fun installAddon(item: AddonItem) {
-        addonRepository.installAddon(item)
+        changeAddons { addonRepository.installAddon(item) }
         com.posthog.PostHog.capture(
             event = "Addon Installed",
             properties = mapOf(
@@ -2293,7 +2260,7 @@ class MainViewModel(
     }
 
     fun uninstallAddon(item: AddonItem) {
-        addonRepository.uninstallAddon(item)
+        changeAddons { addonRepository.uninstallAddon(item) }
         com.posthog.PostHog.capture(
             event = "Addon Uninstalled",
             properties = mapOf(
@@ -2306,7 +2273,7 @@ class MainViewModel(
     }
 
     fun upgradeAddon(item: AddonItem) {
-        addonRepository.upgradeAddon(item)
+        changeAddons { addonRepository.upgradeAddon(item) }
         com.posthog.PostHog.capture(
             event = "Addon Upgraded",
             properties = mapOf(

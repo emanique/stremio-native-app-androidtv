@@ -38,8 +38,12 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One stream option surfaced for a meta item, paired with the addon request it came from so it
@@ -348,6 +352,23 @@ class StremioCore(context: Context) {
             path = ResourcePath(resource = "", type = type ?: "", id = ""),
         )
         loadAddons(request)
+    }
+
+    /**
+     * Brings the add-ons of the account to this device. The core saves its whole list with every
+     * change, so an old one would undo what was done on other devices. False when the list could
+     * not be read, and then the core refuses changes until it can.
+     */
+    suspend fun pullAddons(): Boolean {
+        if (!isAuthenticated()) return true
+        return withTimeoutOrNull(20_000) {
+            events.onSubscription {
+                dispatch(Action(Action.Type.Ctx(ActionCtx(ActionCtx.Args.PullAddonsFromApi(pbandk.wkt.Empty())))), Field.CTX)
+            }.mapNotNull { event ->
+                ((event.event as? RuntimeEvent.Event.CoreEvent)?.value?.type
+                    as? com.stremio.core.runtime.msg.Event.Type.UserAddonsLocked)?.value?.addonsLocked
+            }.first().not()
+        } ?: false
     }
 
     fun installAddon(descriptor: com.stremio.core.types.addon.AddonDescriptor) {
