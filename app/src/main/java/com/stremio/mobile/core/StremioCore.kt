@@ -161,13 +161,6 @@ class StremioCore(context: Context) {
         )
     }
 
-    fun updateStreamingServerSettings(settings: com.stremio.core.models.StreamingServer.Settings) {
-        dispatch(
-            Action(Action.Type.StreamingServer(com.stremio.core.runtime.msg.ActionStreamingServer(com.stremio.core.runtime.msg.ActionStreamingServer.Args.UpdateSettings(settings)))),
-            Field.STREAMING_SERVER
-        )
-    }
-
     fun requestStreamStatistics(infoHash: String, fileIndex: Int) {
         val request = com.stremio.core.models.StreamingServer.StatisticsRequest(infoHash = infoHash, fileIndex = fileIndex)
         dispatch(

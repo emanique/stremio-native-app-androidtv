@@ -1,5 +1,6 @@
 package com.stremio.mobile.data.repository
 
+import com.stremio.mobile.server.CentralSubtitles
 import com.stremio.mobile.server.ServerAddons
 import android.net.Uri
 import com.stremio.mobile.core.StremioCore
@@ -87,12 +88,13 @@ class PlaybackRepository(
     fun extractAddonSubtitles(player: com.stremio.core.models.Player): List<ExternalSubtitle> {
         return player.subtitles.filterNot { ServerAddons.isOfAnotherServer(it.request.base) }.flatMap { loadable ->
             val subtitles = loadable.ready?.subtitles ?: return@flatMap emptyList()
-            subtitles.map { subtitle ->
+            val playing = playbackManager.state.value.activeUri
+            subtitles.filter { CentralSubtitles.isOfPlayedFile(it.id, playing) }.map { subtitle ->
                 ExternalSubtitle(
                     id = "${loadable.request.base}:${subtitle.id}",
                     lang = subtitle.lang,
                     url = subtitle.url,
-                    label = subtitle.name,
+                    label = CentralSubtitles.label(subtitle.id) ?: subtitle.name,
                     source = loadable.title,
                     origin = loadable.title,
                     addonSubtitleId = subtitle.id,

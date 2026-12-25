@@ -1,6 +1,7 @@
 package com.stremio.mobile.presentation.screens
 
 import com.stremio.mobile.core.theme.TextPrimary
+import com.stremio.mobile.server.CacheSizeChoices
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -141,13 +142,8 @@ fun StreamingSettingsScreen(
                 modifier = Modifier.padding(start = 4.dp, top = 8.dp)
             )
 
-            val cacheSizes = listOf(
-                0.0 to "Disabled",
-                2147483648.0 to "2 GB",
-                5368709120.0 to "5 GB",
-                10737418240.0 to "10 GB",
-                21474836480.0 to "20 GB"
-            )
+            val cacheSize = serverSettings.cacheSize ?: CacheSizeChoices.DEFAULT
+            val cacheSizes = CacheSizeChoices.including(cacheSize)
 
             val torrentProfiles = listOf(
                 200L to "Default (Balanced)",
@@ -165,7 +161,7 @@ fun StreamingSettingsScreen(
 
             SettingsDropdownRow(
                 title = "Server Cache Size",
-                selectedValue = serverSettings.cacheSize ?: 10737418240.0,
+                selectedValue = cacheSize,
                 options = cacheSizes,
                 onSelect = { onUpdateServerSettings(serverSettings.copy(cacheSize = it)) },
                 description = "Disk cache allocated for torrent file buffers"

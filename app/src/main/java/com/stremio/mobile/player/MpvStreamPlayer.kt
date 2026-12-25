@@ -97,6 +97,12 @@ class MpvStreamPlayer(
         }
     }
 
+    private val liveSubtitlePoller = LiveSubtitlePoller(
+        scope = scope,
+        runtimeState = { mutableRuntimeState.value },
+        onUpdate = { url, vtt -> replaceLiveSubtitle(url, vtt) },
+    )
+
     init {
         MPVLib.addObserver(observer)
         scope.launch {
@@ -105,11 +111,7 @@ class MpvStreamPlayer(
                 delay(500)
             }
         }
-        LiveSubtitlePoller(
-            scope = scope,
-            runtimeState = { mutableRuntimeState.value },
-            onUpdate = { url, vtt -> replaceLiveSubtitle(url, vtt) },
-        ).start()
+        liveSubtitlePoller.start()
     }
 
     /** mpv reads a subtitle once, so the new version is added under the same name and the old one removed. */
@@ -223,6 +225,7 @@ class MpvStreamPlayer(
         if (parsed.kind != "sub" || !initialized) return
         MPVLib.setPropertyInt("sid", parsed.mpvId)
         publishState()
+        liveSubtitlePoller.start()
     }
 
     override fun disableSubtitles() {

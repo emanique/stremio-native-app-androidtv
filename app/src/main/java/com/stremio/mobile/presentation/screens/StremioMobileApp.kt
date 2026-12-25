@@ -175,6 +175,7 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                     onOpenDetails = openItem,
                     onCloseDetails = viewModel::closeDetails,
                     onToggleLibrary = viewModel::toggleLibrary,
+                    onOpenContinueWatching = if (isTvLayout) viewModel::openTvDetails else viewModel::openContinueWatching,
                     onOpenStreams = viewModel::openStreams,
                     onStartServer = viewModel::startServer,
                     onStopServer = viewModel::stopServer,
@@ -349,6 +350,25 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                 }
             }
 
+            }
+
+            if (streamsState.isResuming && !streamsState.isOpen && !isPlayerOpen) {
+                BackHandler(onBack = viewModel::cancelContinueWatching)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xCC000000))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null
+                        ) {},
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(color = Color.White)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(text = "Opening the last source…", color = Color.White)
+                }
             }
 
             TvFocusLayer(active = topLayer == AppLayer.Streams) {
@@ -758,6 +778,7 @@ private fun BoardScreen(
     onOpenDetails: (CatalogItem) -> Unit,
     onCloseDetails: () -> Unit,
     onToggleLibrary: (CatalogItem) -> Unit,
+    onOpenContinueWatching: (CatalogItem) -> Unit,
     onOpenStreams: (CatalogItem) -> Unit,
     onStartServer: () -> Unit,
     onStopServer: () -> Unit,
@@ -986,7 +1007,7 @@ private fun BoardScreen(
                             PosterShelf(
                                 shelf = state.continueWatching,
                                 mode = ShelfMode.Continue,
-                                onItemClick = onOpenDetails
+                                onItemClick = onOpenContinueWatching
                             )
                         }
                     }

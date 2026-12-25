@@ -27,9 +27,12 @@ import com.stremio.mobile.player.PlayerTrackOption
 import com.stremio.mobile.core.theme.AppFont
 import timber.log.Timber
 import com.stremio.mobile.presentation.state.*
+import com.stremio.mobile.server.CachedSource
 import com.stremio.mobile.server.ServerAddons
 import com.stremio.mobile.server.ServerSelection
 import com.stremio.mobile.server.ServerSelectionStore
+import com.stremio.mobile.server.ServerSettingsChange
+import com.stremio.mobile.server.ServerAdminClient
 import com.stremio.mobile.server.StreamingServerController
 import com.stremio.mobile.server.StreamingServerState
 import com.stremio.mobile.server.formatServerErrorMessage
@@ -647,8 +650,9 @@ class MainViewModel(
                     )
                     serverSettings.value = newSettings
                     isSeedingEnabled.value = settingsObj.optBoolean("seedingEnabled", true)
-                    // A remote server keeps its own settings; never write them back from here.
-                    if (serverSelection.value.isLocal) core.updateStreamingServerSettings(newSettings)
+                    // Only read again, never written back: the core sends settings to the address it has
+                    // at that moment, which during a change of server is still the other one.
+                    core.reloadStreamingServer()
                 }
             }
         }
@@ -725,67 +729,33 @@ class MainViewModel(
         }
     }
 
+    /**
+     * Changes options of the server inside this device. Only what changed is sent, and straight to
+     * this device: a whole set of settings could be the one of another server.
+     */
     fun updateStreamingServerSettings(newSettings: com.stremio.core.models.StreamingServer.Settings) {
+        val old = serverSettings.value ?: return
+        val changes = ServerSettingsChange.between(old, newSettings)
+        if (changes.isEmpty()) return
+        serverSettings.value = newSettings
+        saveLocalServerSettings(changes)
+    }
+
+    private fun saveLocalServerSettings(changes: Map<String, Any?>) {
+        if (!serverSelection.value.isLocal) return
         viewModelScope.launch {
-            serverSettings.value = newSettings
-            core.updateStreamingServerSettings(newSettings)
-
-            val currentState = serverController.state.value
-            if (currentState is StreamingServerState.Ready) {
-                val url = "${currentState.baseUrl}/settings"
-                withContext(Dispatchers.IO) {
-                    try {
-                        val payloadObj = JSONObject().apply {
-                            put("appPath", newSettings.appPath)
-                            put("cacheRoot", newSettings.cacheRoot)
-                            put("serverVersion", newSettings.serverVersion)
-                            put("remoteHttps", newSettings.remoteHttps ?: JSONObject.NULL)
-                            put("transcodeProfile", newSettings.transcodeProfile ?: JSONObject.NULL)
-                            put("cacheSize", newSettings.cacheSize ?: JSONObject.NULL)
-                            put("proxyStreamsEnabled", newSettings.proxyStreamsEnabled)
-                            put("btMaxConnections", newSettings.btMaxConnections)
-                            put("btHandshakeTimeout", newSettings.btHandshakeTimeout)
-                            put("btRequestTimeout", newSettings.btRequestTimeout)
-                            put("btDownloadSpeedSoftLimit", newSettings.btDownloadSpeedSoftLimit)
-                            put("btDownloadSpeedHardLimit", newSettings.btDownloadSpeedHardLimit)
-                            put("btMinPeersForStable", newSettings.btMinPeersForStable)
-                            put("seedingEnabled", isSeedingEnabled.value)
-                        }
-
-                        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                        connection.requestMethod = "POST"
-                        connection.connectTimeout = 3000
-                        connection.readTimeout = 3000
-                        connection.doOutput = true
-                        connection.setRequestProperty("Content-Type", "application/json")
-                        connection.setRequestProperty("Accept", "application/json")
-
-                        connection.outputStream.use { os ->
-                            os.write(payloadObj.toString().toByteArray(Charsets.UTF_8))
-                        }
-
-                        val responseCode = connection.responseCode
-                        if (responseCode == 200) {
-                            Timber.d("Successfully updated settings directly on server")
-                        } else {
-                            Timber.e("Failed to update settings directly on server: response code %d", responseCode)
-                        }
-                    } catch (e: Exception) {
-                        Timber.e(e, "Error posting settings to server")
-                    }
-                }
+            val client = ServerAdminClient(ServerSelectionStore.LOCAL_URL)
+            changes.forEach { (key, value) ->
+                runCatching { client.saveSetting(key, value) }
+                    .onFailure { Timber.e(it, "The server option %s was not saved", key) }
             }
+            core.reloadStreamingServer()
         }
     }
 
     fun setSeedingEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            isSeedingEnabled.value = enabled
-            val currentSettings = serverSettings.value
-            if (currentSettings != null) {
-                updateStreamingServerSettings(currentSettings)
-            }
-        }
+        isSeedingEnabled.value = enabled
+        saveLocalServerSettings(mapOf("seedingEnabled" to enabled))
     }
 
     fun isAutoStartOnBoot(): Boolean = authRepository.isAutoStartOnBoot()
@@ -1248,6 +1218,11 @@ class MainViewModel(
         selectedSection.value = MainSection.Home
     }
 
+    /** On a phone, Continue Watching goes straight to the last source used on this device. */
+    fun openContinueWatching(item: CatalogItem) {
+        if (localContinueWatchingStreamSelection(item) != null) openStreams(item) else openDetails(item)
+    }
+
     fun openStreams(item: CatalogItem) {
         streamsJob?.cancel()
         val rememberedSelection = localContinueWatchingStreamSelection(item)
@@ -1265,6 +1240,7 @@ class MainViewModel(
             forItem = item,
             isOpen = false,
             isLoading = true,
+            isResuming = true,
             isSeries = isSeries,
             selectedVideoId = if (isSeries) item.continueWatchingVideoId else null,
         )
@@ -1273,8 +1249,9 @@ class MainViewModel(
             runCatching { startServerInternal() }
 
             val videoId = if (isSeries) item.continueWatchingVideoId else null
+            val selection = CachedSource.prefer(rememberedSelection, item.type, videoId ?: item.id)
             val matchedOption = runCatching {
-                withTimeoutOrNull(30_000) {
+                withTimeoutOrNull(20_000) {
                     catalogRepository.getMetaDetailsFlow(
                         type = item.type,
                         id = item.id,
@@ -1290,9 +1267,10 @@ class MainViewModel(
                                     )
                                 }
                             }
-                            catalogRepository.extractStreams(details)
+                            val options = catalogRepository.extractStreams(details)
                                 .mapIndexed { index, coreStream -> buildStreamOption(index, coreStream) }
-                                .firstOrNull { rememberedSelection.matches(it, core.sourceId(it.core.stream)) }
+                            streams.value = streams.value.copy(streams = options)
+                            options.firstOrNull { selection.matches(it, core.sourceId(it.core.stream)) }
                         }
                         .first { it != null }
                 }
@@ -1575,6 +1553,12 @@ class MainViewModel(
 
     fun cancelMobileDataPlayback() {
         pendingMobileDataStream.value = null
+        if (streams.value.isOpen) cancelResume() else cancelContinueWatching()
+    }
+
+    fun cancelContinueWatching() {
+        playJob?.cancel()
+        closeStreams()
     }
 
     private fun isUsingMobileData(): Boolean {
@@ -1602,7 +1586,8 @@ class MainViewModel(
                             )
                         )
                         streams.value = streams.value.copy(
-                            isResolving = false, isResuming = false,
+                            isResolving = false, isResuming = false, isLoading = false,
+                            isOpen = streams.value.isOpen || streams.value.isResuming,
                             error = errorMsg,
                         )
                         return@launch
@@ -1621,7 +1606,11 @@ class MainViewModel(
                         "error_message" to "Could not resolve a playable stream."
                     )
                 )
-                streams.value = streams.value.copy(isResolving = false, isResuming = false, error = "Could not resolve a playable stream.")
+                streams.value = streams.value.copy(
+                    isResolving = false, isResuming = false, isLoading = false,
+                    isOpen = streams.value.isOpen || streams.value.isResuming,
+                    error = "Could not resolve a playable stream.",
+                )
                 return@launch
             }
             com.posthog.PostHog.capture(
@@ -1832,6 +1821,7 @@ class MainViewModel(
             val current = lastPlayedOption
             val currentVideoId = current?.core?.streamRequest?.path?.id
             val remembered = authRepository.getLocalStreamSelection(item.type, item.id, episode.videoId)
+                ?.let { CachedSource.prefer(it, item.type, episode.videoId) }
             val options = MutableStateFlow(emptyList<StreamOption>())
             val collector = launch {
                 catalogRepository.getMetaDetailsFlow(type = item.type, id = item.id, videoId = episode.videoId, guessStreamPath = false)
@@ -2180,10 +2170,12 @@ class MainViewModel(
     }
 
     /** Continue Watching goes straight to the last source, with the details behind the player. */
-    private fun resumeLastStream(item: CatalogItem, selection: LocalStreamSelection) {
+    private fun resumeLastStream(item: CatalogItem, remembered: LocalStreamSelection) {
         streams.value = streams.value.copy(isResuming = true)
         resumeJob?.cancel()
         resumeJob = viewModelScope.launch {
+            runCatching { startServerInternal() }
+            val selection = CachedSource.prefer(remembered, item.type, continueWatchingVideoKey(item))
             val option = withTimeoutOrNull(20_000) {
                 if (item.type == "series") {
                     showEpisode(streams.mapNotNull { state ->

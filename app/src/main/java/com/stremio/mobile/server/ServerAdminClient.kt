@@ -16,6 +16,8 @@ class ServerAdminClient(val baseUrl: String) {
     suspend fun dashboard(): JSONObject = json("/dashboard.json")
     suspend fun cache(): JSONObject = json("/cache/list")
     suspend fun files(hash: String): JSONObject = json("/cache/$hash/files")
+    /** What MyPlaylist offers for a film or an episode: the sources in the cache. */
+    suspend fun cachedStreams(type: String, videoId: String): JSONObject = json("/myplaylist/stream/$type/$videoId.json")
     suspend fun central(hash: String): JSONObject = json("/cache/$hash/central")
     suspend fun settings(): JSONObject = json("/settings").optJSONObject("values") ?: JSONObject()
     suspend fun deviceInfo(): JSONObject = json("/device-info")

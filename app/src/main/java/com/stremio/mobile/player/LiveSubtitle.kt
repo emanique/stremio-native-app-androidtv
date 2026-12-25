@@ -8,9 +8,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 
 /** A subtitle the server writes while the film plays ("Central Subtitle", live variant). */
 object LiveSubtitle {
@@ -68,6 +70,7 @@ class LiveSubtitlePoller(
 ) {
     private var job: Job? = null
 
+    /** Called again when a subtitle is chosen: it is asked for at once and reported even if it did not change. */
     fun start() {
         job?.cancel()
         job = scope.launch {
@@ -84,7 +87,10 @@ class LiveSubtitlePoller(
                     continue
                 }
                 val requestUrl = LiveSubtitle.requestUrl(url, runtimeState().positionMs)
-                val vtt = runCatching { SubtitleText.fetch(requestUrl) }.getOrNull()
+                val vtt = runCatching { SubtitleText.fetch(requestUrl) }
+                    .onFailure { Timber.w(it, "The live subtitle could not be read") }
+                    .getOrNull()
+                ensureActive()
                 if (vtt != null && vtt != lastVtt && LiveSubtitle.selectedUrl(runtimeState()) == url) {
                     lastVtt = vtt
                     onUpdate(url, vtt)

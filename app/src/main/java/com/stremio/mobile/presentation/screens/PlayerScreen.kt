@@ -91,6 +91,7 @@ import com.stremio.mobile.player.LanguageCatalog
 import com.stremio.mobile.player.PlayerResizeMode
 import com.stremio.mobile.player.PlayerRuntimeState
 import com.stremio.mobile.player.PlayerSubtitleStyle
+import com.stremio.mobile.server.CentralSubtitles
 import com.stremio.mobile.player.PlayerTrackOption
 import com.stremio.mobile.presentation.screens.player.ClassicPlayerControls
 import com.stremio.mobile.presentation.screens.player.ModernPlayerControls
@@ -394,6 +395,7 @@ fun PlayerScreen(
             .sortedWith(
                 compareByDescending<PlayerTrackOption> { it.embedded }
                     .thenBy { subtitleOriginPriority(it) }
+                    .thenBy { CentralSubtitles.order(it.addonSubtitleId) }
                     .thenBy { it.label }
             )
             .firstOrNull()
@@ -1314,6 +1316,7 @@ fun WebSubtitlesDialog(
             tracks.filter { subtitleLanguageCode(it) == selectedLanguage }
                 .sortedWith(
                     compareBy<PlayerTrackOption> { subtitleOriginPriority(it) }
+                        .thenBy { CentralSubtitles.order(it.addonSubtitleId) }
                         .thenBy { it.label.lowercase(java.util.Locale.ROOT) }
                 )
         }
@@ -1327,6 +1330,7 @@ fun WebSubtitlesDialog(
         tracks.filter { subtitleLanguageCode(it) == language }
             .sortedWith(
                 compareBy<PlayerTrackOption> { subtitleOriginPriority(it) }
+                    .thenBy { CentralSubtitles.order(it.addonSubtitleId) }
                     .thenBy { it.label.lowercase(java.util.Locale.ROOT) }
             )
             .firstOrNull()

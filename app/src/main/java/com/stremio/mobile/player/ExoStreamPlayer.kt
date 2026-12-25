@@ -264,6 +264,7 @@ class ExoStreamPlayer(
             disableSubtitles()
             externalSubtitles.select(external)
             publishState()
+            liveSubtitlePoller.start()
             return
         }
         val parsed = ExoTrackId.parse(id) ?: return
