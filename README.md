@@ -30,9 +30,9 @@
 | 🎬 **Two players** | ExoPlayer and MPV, with hardware decoding |
 | ⭐ **Featured now** | A highlight at the top of Home, as in the other apps |
 | 🎞️ **MyPlaylist** | The films kept by the chosen server, as a catalogue in every account and profile |
-| ▶️ **Continue Watching** | Opens the source the server already has, instead of downloading another one |
+| ▶️ **Continue Watching** | Opens the source the server already has, also for a film started on another device (central server 1.0.8 or newer) |
 | 💬 **Subtitles** | Size, colours and position, and live Portuguese ones made by the central server |
-| 👥 **Profiles** | Those of the account, with their own add-ons |
+| 👥 **Profiles** | Those of the account; sub-profiles get the add-ons of the main one and keep their own |
 | 📊 **Server Config** | Dashboard, cache and settings of the server, without leaving the app |
 
 ## 🧩 The Stremio Native ecosystem
