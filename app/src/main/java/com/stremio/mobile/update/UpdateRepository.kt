@@ -4,10 +4,17 @@ import android.content.Context
 import android.os.Build
 import com.stremio.mobile.BuildConfig
 import com.stremio.mobile.core.extensions.use
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -27,14 +34,16 @@ sealed interface UpdateState {
     data object Checking : UpdateState
     data object UpToDate : UpdateState
     data class Available(val info: UpdateInfo) : UpdateState
+    /** Nothing is downloaded until Android lets the app install it. */
+    data class NeedsInstallPermission(val info: UpdateInfo) : UpdateState
     data class Downloading(
         val bytesRead: Long,
         val totalBytes: Long?,
         val progress: Float?,
     ) : UpdateState
     data class ReadyToInstall(
+        val info: UpdateInfo,
         val file: File,
-        val needsUnknownSourcesPermission: Boolean = false,
     ) : UpdateState
     /** [duringInstall]: the person had asked for the update, so the reason is shown on any screen. */
     data class Error(val message: String, val duringInstall: Boolean = false) : UpdateState
@@ -63,6 +72,8 @@ class UpdateRepository(private val context: Context) {
                 return@withContext UpdateState.UpToDate
             }
             if (compareSemver(remoteVersion, BuildConfig.VERSION_NAME) <= 0) {
+                // The APK of the update that brought this version.
+                updatesDir().deleteRecursively()
                 return@withContext UpdateState.UpToDate
             }
 
@@ -98,64 +109,78 @@ class UpdateRepository(private val context: Context) {
         }
     }
 
-    suspend fun download(
-        info: UpdateInfo,
-        onProgress: (bytesRead: Long, totalBytes: Long?) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var running: Pair<String, Deferred<File>>? = null
+    private val _downloadProgress = MutableStateFlow<Pair<Long, Long?>>(0L to null)
+
+    /** Bytes read and, when known, the size of the file. */
+    val downloadProgress: StateFlow<Pair<Long, Long?>> = _downloadProgress
+
+    /**
+     * Not tied to the caller: locking the screen or closing the activity leaves it going, and
+     * asking again for the same version joins the download that is already running.
+     */
+    suspend fun download(info: UpdateInfo): File {
+        val download = synchronized(this) {
+            running?.takeIf { (tag, job) -> tag == info.tagName && job.isActive }?.second
+                ?: scope.async { fetch(info) }.also { running = info.tagName to it }
+        }
+        return download.await()
+    }
+
+    fun isDownloading(info: UpdateInfo): Boolean =
+        synchronized(this) { running?.let { (tag, job) -> tag == info.tagName && job.isActive } == true }
+
+    private suspend fun fetch(info: UpdateInfo): File {
+        _downloadProgress.value = 0L to null
         // Versions up to 1.3.1 used the shared storage, where a folder left by another installation
         // of the app cannot be written.
         context.getExternalFilesDir(null)?.let { File(it, "updates").deleteRecursively() }
-        val updatesDir = File(context.filesDir, "updates").apply { mkdirs() }
-        // The APKs of earlier updates would stay on the device for good.
-        updatesDir.listFiles()?.forEach { it.delete() }
+        val updatesDir = updatesDir().apply { mkdirs() }
         val destination = File(updatesDir, info.apkName)
         val partial = File(updatesDir, "${info.apkName}.part")
+        // The APKs of other versions would stay on the device for good.
+        updatesDir.listFiles()?.forEach { if (it != destination && it != partial) it.delete() }
 
-        val connection = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Accept", "application/vnd.android.package-archive")
-            setRequestProperty("User-Agent", "StremioMobile/${BuildConfig.VERSION_NAME}")
-        }
-
-        connection.use {
-            if (it.responseCode !in 200..299) {
-                throw IllegalStateException("APK download failed with HTTP ${it.responseCode}.")
+        UpdateDownloadService.start(context)
+        try {
+            val expected = info.sha256Url?.let { url ->
+                retrying(RETRY_DELAY_MS) { fetchExpectedSha256(url, info.apkName) }
             }
-            val total = it.contentLengthLong.takeIf { length -> length > 0L }
-            var bytesRead = 0L
-            it.inputStream.use { input ->
-                partial.outputStream().use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        bytesRead += read
-                        onProgress(bytesRead, total)
+            if (destination.exists()) {
+                // Downloaded before, and the installation was left for later.
+                if (expected != null && destination.sha256().equals(expected, ignoreCase = true)) return destination
+                destination.delete()
+            }
+            downloadResuming(
+                target = partial,
+                retryDelayMs = RETRY_DELAY_MS,
+                open = {
+                    (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        setRequestProperty("Accept", "application/vnd.android.package-archive")
+                        setRequestProperty("User-Agent", "StremioMobile/${BuildConfig.VERSION_NAME}")
                     }
-                }
+                },
+                onProgress = { read, total -> _downloadProgress.value = read to total },
+            )
+            if (expected != null && !partial.sha256().equals(expected, ignoreCase = true)) {
+                partial.delete()
+                throw IllegalStateException("Downloaded APK checksum did not match the release checksum.")
             }
-        }
-
-        info.sha256Url?.let { checksumUrl ->
-            val expected = fetchExpectedSha256(checksumUrl, info.apkName)
-            if (expected != null) {
-                val actual = partial.sha256()
-                if (!actual.equals(expected, ignoreCase = true)) {
-                    partial.delete()
-                    throw IllegalStateException("Downloaded APK checksum did not match the release checksum.")
-                }
+            if (!partial.renameTo(destination)) {
+                partial.copyTo(destination, overwrite = true)
+                partial.delete()
             }
+            return destination
+        } finally {
+            UpdateDownloadService.stop(context)
         }
-
-        if (!partial.renameTo(destination)) {
-            partial.copyTo(destination, overwrite = true)
-            partial.delete()
-        }
-        destination
     }
+
+    private fun updatesDir() = File(context.filesDir, "updates")
 
     private fun selectApkAsset(assets: List<ReleaseAsset>): ReleaseAsset? {
         Build.SUPPORTED_ABIS.forEach { abi ->
@@ -178,9 +203,9 @@ class UpdateRepository(private val context: Context) {
         }
 
         return connection.use {
-            if (it.responseCode !in 200..299) {
-                return@use null
-            }
+            val code = it.responseCode
+            if (code == 429 || code >= 500) throw IOException("Checksum download failed with HTTP $code.")
+            if (code !in 200..299) return@use null
             it.inputStream.bufferedReader().use { reader ->
                 reader.lineSequence()
                     .map { line -> line.trim() }
@@ -227,6 +252,7 @@ class UpdateRepository(private val context: Context) {
     )
 
     companion object {
+        private const val RETRY_DELAY_MS = 3_000L
         private const val LATEST_RELEASE_URL = "https://api.github.com/repos/${BuildConfig.RELEASES_REPO}/releases/latest"
         private val SEMVER_REGEX = Regex("""\d+\.\d+\.\d+""")
     }

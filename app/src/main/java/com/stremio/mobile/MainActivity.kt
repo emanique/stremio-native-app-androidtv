@@ -93,6 +93,11 @@ class MainActivity : ComponentActivity() {
         viewModel.onAppForegrounded()
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.onAppResumed()
+    }
+
     override fun onStop() {
         super.onStop()
         viewModel.onAppBackgrounded()

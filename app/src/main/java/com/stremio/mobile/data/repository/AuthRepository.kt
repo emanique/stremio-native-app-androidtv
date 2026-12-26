@@ -115,6 +115,18 @@ class AuthRepository(
         preferences.edit().putString("ignored_update_version", value).apply()
     }
 
+    /** The version whose installation went on to the Android settings, which may close the app. */
+    fun getPendingUpdateVersion(): String? = preferences.getString("pending_update_version", null)
+    fun setPendingUpdateVersion(value: String?) {
+        // Written at once, because Android may close the app as soon as the permission is given.
+        preferences.edit().putString("pending_update_version", value).commit()
+    }
+
+    fun isInstallPermissionAsked(): Boolean = preferences.getBoolean("install_permission_asked", false)
+    fun setInstallPermissionAsked() {
+        preferences.edit().putBoolean("install_permission_asked", true).commit()
+    }
+
     fun getMinSeedsThreshold(): Int = preferences.getInt("min_seeds_threshold", 1)
     fun setMinSeedsThreshold(value: Int) {
         preferences.edit().putInt("min_seeds_threshold", value).apply()

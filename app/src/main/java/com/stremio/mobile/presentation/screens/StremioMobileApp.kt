@@ -627,6 +627,12 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                         shape = RoundedCornerShape(20.dp),
                     )
                 }
+                is UpdateState.NeedsInstallPermission -> InstallPermissionDialog(
+                    text = "Android needs your permission before version ${update.info.versionName} can be installed. " +
+                        "On the next screen, turn it on for Stremio Native and come back: the update goes on by itself.",
+                    onAllow = viewModel::allowInstalls,
+                    onLater = viewModel::dismissUpdateDialog,
+                )
                 is UpdateState.Downloading -> {
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = {},
@@ -688,18 +694,14 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                         },
                         text = {
                             Text(
-                                text = if (update.needsUnknownSourcesPermission) {
-                                    "Please allow installs from this source, then return and tap Install."
-                                } else {
-                                    "The update has been downloaded. Press Install to launch the system installer."
-                                },
+                                text = "The update has been downloaded. Press Install to launch the system installer.",
                                 color = MutedText,
                                 fontSize = 14.sp
                             )
                         },
                         confirmButton = {
                             androidx.compose.material3.TextButton(
-                                onClick = { viewModel.installDownloadedUpdate(update.file) }
+                                onClick = { viewModel.installDownloadedUpdate(update) }
                             ) {
                                 Text(text = "Install", color = AccentPurple, fontWeight = FontWeight.Bold)
                             }
@@ -745,6 +747,19 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                     )
                 }
                 else -> Unit
+            }
+
+            // After the check for updates, which has a question of its own when there is one.
+            val asksInstallPermission by viewModel.askInstallPermission.collectAsStateWithLifecycle()
+            val isUpdateSettled = state.updateState is UpdateState.UpToDate ||
+                (state.updateState as? UpdateState.Error)?.duringInstall == false
+            if (asksInstallPermission && isUpdateSettled) {
+                InstallPermissionDialog(
+                    text = "The app updates itself, and Android needs your permission for that. " +
+                        "On the next screen, turn it on for Stremio Native and come back. This is asked only once.",
+                    onAllow = viewModel::allowInstalls,
+                    onLater = viewModel::dismissInstallPermissionPrompt,
+                )
             }
 
             if (isPlayerOpen) {
@@ -863,7 +878,7 @@ private fun BoardScreen(
     onSetAutoUpdateEnabled: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onDownloadAndInstallUpdate: (UpdateInfo) -> Unit,
-    onInstallDownloadedUpdate: (File) -> Unit,
+    onInstallDownloadedUpdate: (UpdateState.ReadyToInstall) -> Unit,
     onIgnoreUpdate: (String) -> Unit,
 ) {
     var settingsSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.Main) }
@@ -1741,4 +1756,32 @@ private fun DiscoverFiltersRow(
             }
         }
     }
+}
+
+@Composable
+private fun InstallPermissionDialog(text: String, onAllow: () -> Unit, onLater: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onLater,
+        title = {
+            Text(
+                text = "Allow Updates",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = { Text(text = text, color = MutedText, fontSize = 14.sp) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onAllow) {
+                Text(text = "Allow", color = AccentPurple, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onLater) {
+                Text(text = "Later", color = MutedText)
+            }
+        },
+        containerColor = DialogSurface,
+        shape = RoundedCornerShape(20.dp),
+    )
 }

@@ -1,5 +1,6 @@
 package com.stremio.mobile.update
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,18 +10,31 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 class ApkInstaller(private val context: Context) {
-    fun install(file: File): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !context.packageManager.canRequestPackageInstalls()
-        ) {
-            val settingsIntent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(settingsIntent)
-            return true
-        }
+    /** Before Android 8 there is no permission for each app, and the system installer asks. */
+    fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
 
+    /** Opens the screen where the person lets this app install updates. No app can turn it on by itself. */
+    fun openPermissionSettings() {
+        val screens = listOf(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
+            // Some TV boxes only have the list of apps, or not even that.
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+            Intent(Settings.ACTION_SECURITY_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (screen in screens) {
+            try {
+                context.startActivity(screen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (_: ActivityNotFoundException) {
+                continue
+            }
+        }
+        throw IllegalStateException("Open the Android settings and allow Stremio Native to install apps.")
+    }
+
+    fun install(file: File) {
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -32,7 +46,6 @@ class ApkInstaller(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(installIntent)
-        return false
     }
 
     companion object {

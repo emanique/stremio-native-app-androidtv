@@ -141,6 +141,13 @@ class MainViewModel(
     private val showAnalyticsDisclosure = MutableStateFlow(false)
     private val _updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val updateState: StateFlow<UpdateState> = _updateState
+    private var isAppVisible = false
+    private var installOnReturn = false
+
+    /** Asked once, on the first start, so that the first update finds it settled. */
+    private val _askInstallPermission =
+        MutableStateFlow(!apkInstaller.canInstall() && !authRepository.isInstallPermissionAsked())
+    val askInstallPermission: StateFlow<Boolean> = _askInstallPermission
     private val isAutoUpdateEnabled = MutableStateFlow(authRepository.isAutoUpdateEnabled())
     private val isTraktAuthenticated = MutableStateFlow(false)
     private val isSeedingEnabled = MutableStateFlow(true)
@@ -807,7 +814,12 @@ class MainViewModel(
                             "manual" to manual
                         )
                     )
-                    if (!manual && authRepository.getIgnoredUpdateVersion() == result.info.tagName) {
+                    val wasPending = authRepository.getPendingUpdateVersion() == result.info.tagName
+                    authRepository.setPendingUpdateVersion(null)
+                    if ((wasPending || updateRepository.isDownloading(result.info)) && apkInstaller.canInstall()) {
+                        // Android closed the app when the permission was given, or only its screen was closed.
+                        downloadAndInstallUpdate(result.info)
+                    } else if (!manual && authRepository.getIgnoredUpdateVersion() == result.info.tagName) {
                         _updateState.value = UpdateState.Idle
                     } else {
                         _updateState.value = result
@@ -848,16 +860,28 @@ class MainViewModel(
     }
 
     fun downloadAndInstallUpdate(info: UpdateInfo) {
+        if (!apkInstaller.canInstall()) {
+            _updateState.value = UpdateState.NeedsInstallPermission(info)
+            return
+        }
+        _updateState.value = UpdateState.Downloading(bytesRead = 0L, totalBytes = null, progress = null)
         viewModelScope.launch {
-            runCatching {
-                val file = updateRepository.download(info) { bytesRead, totalBytes ->
+            val progress = launch {
+                updateRepository.downloadProgress.collect { (bytesRead, totalBytes) ->
                     _updateState.value = UpdateState.Downloading(
                         bytesRead = bytesRead,
                         totalBytes = totalBytes,
                         progress = totalBytes?.takeIf { it > 0L }?.let { bytesRead.toFloat() / it.toFloat() },
                     )
                 }
-                installDownloadedUpdate(file)
+            }
+            val result = runCatching { updateRepository.download(info) }
+            progress.cancel()
+            result.onSuccess { file ->
+                val ready = UpdateState.ReadyToInstall(info, file)
+                _updateState.value = ready
+                // Android does not open the installer over a locked screen: it opens on the way back.
+                if (isAppVisible) installDownloadedUpdate(ready) else installOnReturn = true
             }.onFailure { error ->
                 Timber.e(error, "Failed to download update")
                 _updateState.value = UpdateState.Error(error.message ?: "Update download failed.", duringInstall = true)
@@ -865,16 +889,44 @@ class MainViewModel(
         }
     }
 
-    fun installDownloadedUpdate(file: File) {
-        runCatching {
-            val needsPermission = apkInstaller.install(file)
-            _updateState.value = UpdateState.ReadyToInstall(
-                file = file,
-                needsUnknownSourcesPermission = needsPermission,
-            )
-        }.onFailure { error ->
+    fun installDownloadedUpdate(ready: UpdateState.ReadyToInstall) {
+        installOnReturn = false
+        if (!apkInstaller.canInstall()) {
+            _updateState.value = UpdateState.NeedsInstallPermission(ready.info)
+            return
+        }
+        runCatching { apkInstaller.install(ready.file) }.onFailure { error ->
             Timber.e(error, "Failed to launch APK installer")
             _updateState.value = UpdateState.Error(error.message ?: "Could not open the system installer.", duringInstall = true)
+        }
+    }
+
+    /** Opens the Android screen of the permission. The update goes on when the person comes back. */
+    fun allowInstalls() {
+        dismissInstallPermissionPrompt()
+        authRepository.setPendingUpdateVersion((_updateState.value as? UpdateState.NeedsInstallPermission)?.info?.tagName)
+        runCatching { apkInstaller.openPermissionSettings() }.onFailure { error ->
+            Timber.e(error, "Failed to open the install permission")
+            _updateState.value = UpdateState.Error(error.message ?: "Could not open the Android settings.", duringInstall = true)
+        }
+    }
+
+    fun dismissInstallPermissionPrompt() {
+        if (!_askInstallPermission.value) return
+        authRepository.setInstallPermissionAsked()
+        _askInstallPermission.value = false
+    }
+
+    /** Back from the Android settings, from the installer or from a locked screen. */
+    fun onAppResumed() {
+        if (_askInstallPermission.value && apkInstaller.canInstall()) dismissInstallPermissionPrompt()
+        val update = _updateState.value
+        when {
+            update is UpdateState.NeedsInstallPermission && apkInstaller.canInstall() -> {
+                authRepository.setPendingUpdateVersion(null)
+                downloadAndInstallUpdate(update.info)
+            }
+            update is UpdateState.ReadyToInstall && installOnReturn -> installDownloadedUpdate(update)
         }
     }
 
@@ -1890,11 +1942,13 @@ class MainViewModel(
     }
 
     fun onAppForegrounded() {
+        isAppVisible = true
         // Another device may have changed the add-ons meanwhile.
         viewModelScope.launch { addonChanges.withLock { core.pullAddons() } }
     }
 
     fun onAppBackgrounded() {
+        isAppVisible = false
         // A television may be turned off from here, without leaving the player.
         if (playerOpen.value) {
             val keepsPlaying = profileSettings.value?.playInBackground == true && !appContext.isTelevision()

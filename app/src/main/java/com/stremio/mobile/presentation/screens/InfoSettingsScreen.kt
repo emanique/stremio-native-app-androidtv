@@ -35,7 +35,6 @@ import com.stremio.mobile.presentation.components.ThemedTextButton
 import com.stremio.mobile.presentation.components.ThemedToggle
 import com.stremio.mobile.update.UpdateInfo
 import com.stremio.mobile.update.UpdateState
-import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -48,7 +47,7 @@ fun InfoSettingsScreen(
     onSetAutoUpdateEnabled: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onDownloadAndInstallUpdate: (UpdateInfo) -> Unit,
-    onInstallDownloadedUpdate: (File) -> Unit,
+    onInstallDownloadedUpdate: (UpdateState.ReadyToInstall) -> Unit,
     onIgnoreUpdate: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -145,7 +144,7 @@ fun InfoSettingsScreen(
 private fun UpdateStatusContent(
     updateState: UpdateState,
     onCheckForUpdates: () -> Unit,
-    onInstallDownloadedUpdate: (File) -> Unit,
+    onInstallDownloadedUpdate: (UpdateState.ReadyToInstall) -> Unit,
 ) {
     val checking = updateState is UpdateState.Checking
     val downloading = updateState is UpdateState.Downloading
@@ -155,11 +154,8 @@ private fun UpdateStatusContent(
         UpdateState.UpToDate -> "You are on the latest version."
         is UpdateState.Available -> "Version ${updateState.info.versionName} is available."
         is UpdateState.Downloading -> "Downloading update..."
-        is UpdateState.ReadyToInstall -> if (updateState.needsUnknownSourcesPermission) {
-            "Allow installs from this source, then return and tap Install."
-        } else {
-            "Update downloaded. If the installer did not open, tap Install."
-        }
+        is UpdateState.NeedsInstallPermission -> "Android needs your permission to install the update."
+        is UpdateState.ReadyToInstall -> "Update downloaded. If the installer did not open, tap Install."
         is UpdateState.Error -> updateState.message
     }
     val color = when (updateState) {
@@ -192,7 +188,7 @@ private fun UpdateStatusContent(
         if (updateState is UpdateState.ReadyToInstall) {
             ThemedButton(
                 text = "Install",
-                onClick = { onInstallDownloadedUpdate(updateState.file) },
+                onClick = { onInstallDownloadedUpdate(updateState) },
                 enabled = !downloading,
                 modifier = Modifier.weight(1f),
                 containerColor = Color(0xFF2E7D32),
